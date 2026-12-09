@@ -110,6 +110,27 @@ pub const ACHIEVEMENTS: &[AchievementDef] = &[
         target: 1000,
         reward: 1000,
     },
+    AchievementDef {
+        id: "commits-5000",
+        name: "5000コミット",
+        description: "報酬対象のコミットを5000回積む",
+        target: 5000,
+        reward: 3000,
+    },
+    AchievementDef {
+        id: "streak-30",
+        name: "三十日連続",
+        description: "30日連続で活動する",
+        target: 30,
+        reward: 1500,
+    },
+    AchievementDef {
+        id: "buildings-10",
+        name: "都市の入り口",
+        description: "10のリポジトリが建物になる",
+        target: 10,
+        reward: 800,
+    },
 ];
 
 #[derive(Debug, Clone, Serialize)]
