@@ -157,6 +157,21 @@ pub fn save_token_report(conn: &rusqlite::Connection, report: &TokenReportView) 
     crate::db::set_setting(conn, TOKEN_REPORT_KEY, &raw)
 }
 
+/// Progress toward the optional prestige ("転生") reset. Renown is a
+/// permanent production bonus, so long-running villages still have a goal
+/// after the city stage.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrestigeView {
+    pub count: i64,
+    pub renown: i64,
+    pub multiplier: f64,
+    pub gain: i64,
+    pub can_prestige: bool,
+    pub total_commits: i64,
+    pub required_commits: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageState {
@@ -183,6 +198,7 @@ pub struct VillageState {
     /// Named villager agents the user registered. Empty means "no agents";
     /// the village then behaves exactly as before.
     pub agents: Vec<AgentView>,
+    pub prestige: PrestigeView,
     pub generated_at: i64,
 }
 
@@ -590,6 +606,7 @@ pub fn build_state(
         recent_events,
         new_repositories,
         agents,
+        prestige: prestige_view(conn, account_id)?,
         generated_at: now,
     })
 }
@@ -620,6 +637,23 @@ pub fn new_repositories(conn: &Connection, account_id: &str) -> AppResult<Vec<Ne
         out.push(row?);
     }
     Ok(out)
+}
+
+pub fn prestige_view(conn: &Connection, account_id: &str) -> AppResult<PrestigeView> {
+    let settings = Settings::load(conn)?;
+    let count = settings.i64("prestige_count").max(0);
+    let renown = settings.i64("renown").max(0);
+    let total = game::total_commits(conn, account_id)?;
+    let required = game::prestige_requirement(count);
+    Ok(PrestigeView {
+        count,
+        renown,
+        multiplier: game::renown_multiplier(renown),
+        gain: game::prestige_gain(total, count),
+        can_prestige: total >= required,
+        total_commits: total,
+        required_commits: required,
+    })
 }
 
 pub fn empty_state(
@@ -659,6 +693,15 @@ pub fn empty_state(
         recent_events: Vec::new(),
         new_repositories: Vec::new(),
         agents: Vec::new(),
+        prestige: PrestigeView {
+            count: 0,
+            renown: 0,
+            multiplier: 1.0,
+            gain: 10,
+            can_prestige: false,
+            total_commits: 0,
+            required_commits: game::PRESTIGE_MIN_COMMITS,
+        },
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

@@ -104,6 +104,78 @@ pub fn level_for(rewarded_commits: i64, scale: f64) -> i64 {
     level
 }
 
+/// Cumulative commits needed to prestige for the (n+1)-th time. Each prestige
+/// raises the bar by another full city, so the bonus cannot be farmed without
+/// new real work.
+pub const PRESTIGE_MIN_COMMITS: i64 = 5_000;
+
+/// Every renown point permanently adds 5% gold production.
+pub const RENOWN_BONUS_PER_POINT: f64 = 0.05;
+
+pub fn prestige_requirement(prestige_count: i64) -> i64 {
+    PRESTIGE_MIN_COMMITS.saturating_mul(prestige_count.max(0).saturating_add(1))
+}
+
+/// Renown awarded by a prestige at this commit total. It grows with history
+/// and shrinks by 5 per earlier prestige, but never below 10.
+pub fn prestige_gain(total_commits: i64, prestige_count: i64) -> i64 {
+    let base = 10i64.saturating_add(total_commits.max(0) / 1_000);
+    base.saturating_sub(5i64.saturating_mul(prestige_count.max(0)))
+        .max(10)
+}
+
+pub fn renown_multiplier(renown: i64) -> f64 {
+    1.0 + renown.max(0) as f64 * RENOWN_BONUS_PER_POINT
+}
+
+/// All commits ever seen for the account, including deselected repositories.
+pub fn total_commits(conn: &Connection, account_id: &str) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM commits c
+         JOIN repositories r ON r.id = c.repository_id
+         WHERE r.account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Resets gold and decorations but keeps commits, achievements, snapshots and
+/// building levels. Returns the renown gained.
+pub fn prestige(conn: &Connection, account_id: &str, now: i64) -> AppResult<i64> {
+    let settings = Settings::load(conn)?;
+    let count = settings.i64("prestige_count").max(0);
+    let total = total_commits(conn, account_id)?;
+    let required = prestige_requirement(count);
+    if total < required {
+        return Err(AppError::msg(format!(
+            "転生には累計 {required} コミット必要です（現在 {total}）"
+        )));
+    }
+    let gain = prestige_gain(total, count);
+    let renown = settings.i64("renown").max(0).saturating_add(gain);
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE wallet SET gold = 0, last_tick_rate = 0, last_tick_at = ?2 WHERE account_id = ?1",
+        params![account_id, now],
+    )?;
+    tx.execute(
+        "DELETE FROM decorations WHERE account_id = ?1",
+        params![account_id],
+    )?;
+    for (key, value) in [
+        ("prestige_count", (count + 1).to_string()),
+        ("renown", renown.to_string()),
+    ] {
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+    }
+    tx.commit()?;
+    Ok(gain)
+}
+
 pub struct DecorationDef {
     pub id: &'static str,
     pub name: &'static str,
@@ -292,9 +364,11 @@ pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
         params![account_id],
         |row| row.get(0),
     )?;
+    let settings = Settings::load(conn)?;
     Ok(total_levels as f64
         * GOLD_PER_LEVEL_HOUR
-        * crate::achievements::decoration_multiplier(owned))
+        * crate::achievements::decoration_multiplier(owned)
+        * renown_multiplier(settings.i64("renown")))
 }
 
 /// Applies offline/online production up to now.
@@ -659,6 +733,92 @@ mod tests {
         assert_eq!(left, 700);
         let err = buy_decoration(&conn, "octocat", "lamp", 0).unwrap_err();
         assert!(err.to_string().contains("すでに解放済み"));
+    }
+
+    fn add_commits(conn: &Connection, repo_id: i64, count: i64) -> AppResult<()> {
+        let start: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM commits WHERE repository_id = ?1",
+            params![repo_id],
+            |row| row.get(0),
+        )?;
+        let tx = conn.unchecked_transaction()?;
+        for i in 0..count {
+            tx.execute(
+                "INSERT OR IGNORE INTO commits
+                    (repository_id, sha, message, authored_at, rewardable)
+                 VALUES (?1, ?2, 'c', ?3, 1)",
+                params![
+                    repo_id,
+                    format!("sha-{repo_id}-{}", start + i),
+                    1_700_000_000 + i
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    #[test]
+    fn prestige_requires_fresh_commits_and_only_resets_economy() {
+        let conn = db::open_memory().unwrap();
+        seed_repo(&conn, "alice", 1).unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO wallet (account_id, gold, last_tick_at, last_tick_rate)
+             VALUES ('alice', 0, 0, 0)",
+            [],
+        )
+        .unwrap();
+        add_commits(&conn, 1, 4_999).unwrap();
+        assert!(prestige(&conn, "alice", 1_700_000_000).is_err());
+
+        conn.execute("UPDATE wallet SET gold = 1234", []).unwrap();
+        conn.execute(
+            "INSERT INTO decorations (account_id, decoration_id, purchased_at)
+             VALUES ('alice', 'lamp', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO achievements (account_id, achievement_id, unlocked_at)
+             VALUES ('alice', 'first-commit', 1)",
+            [],
+        )
+        .unwrap();
+
+        add_commits(&conn, 1, 1).unwrap();
+        let gain = prestige(&conn, "alice", 1_700_100_000).unwrap();
+        assert!(gain >= 10);
+        let gold: i64 = conn
+            .query_row("SELECT gold FROM wallet", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(gold, 0);
+        let decorations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM decorations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(decorations, 0);
+        let achievements: i64 = conn
+            .query_row("SELECT COUNT(*) FROM achievements", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(achievements, 1);
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM commits", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(total, 5_000);
+
+        // The next prestige needs another 5,000 commits, not the same 5,000.
+        assert!(prestige(&conn, "alice", 1_700_100_001).is_err());
+        let settings = Settings::load(&conn).unwrap();
+        assert_eq!(settings.i64("prestige_count"), 1);
+        assert_eq!(settings.i64("renown"), gain);
+    }
+
+    #[test]
+    fn renown_boosts_production_and_gain_never_goes_negative() {
+        assert!((renown_multiplier(0) - 1.0).abs() < 1e-9);
+        assert!((renown_multiplier(10) - 1.5).abs() < 1e-9);
+        assert_eq!(prestige_gain(5_000, 0), 15);
+        assert_eq!(prestige_gain(10_000, 1), 15);
+        assert_eq!(prestige_gain(0, 5), 10);
     }
 
     #[test]

@@ -596,6 +596,18 @@ pub fn update_agent(app: AppHandle, id: i64, status: String) -> AppResult<Villag
     collect_state_inner(&state)
 }
 
+/// Optional prestige reset: keeps the whole recorded history, resets gold and
+/// decorations, and turns the run into permanent renown.
+#[tauri::command]
+pub fn prestige(app: AppHandle) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        game::prestige(conn, account, crate::now_ts()).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 #[tauri::command]
 pub fn remove_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
     let state = app.state::<AppState>();

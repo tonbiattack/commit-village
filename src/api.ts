@@ -34,6 +34,8 @@ export const updateSettings = (patch: Partial<PublicSettings>) =>
   invoke<VillageState>('update_settings', { patch });
 export const setDemoMode = (enabled: boolean) =>
   invoke<void>('set_demo_mode', { enabled });
+export const prestige = () => invoke<VillageState>('prestige');
+
 export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
 export const setScenery = (timeOfDay: string, season: string, weather: string) =>
@@ -115,6 +117,7 @@ export const api = {
   updateSettings,
   setDemoMode,
   buyDecoration,
+  prestige,
   publicSettings,
   activeAccount,
   showWindow,

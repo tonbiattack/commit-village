@@ -29,6 +29,7 @@ const toast = $<HTMLElement>("#toast");
 const quest = $<HTMLElement>("#quest");
 const newRepos = $<HTMLButtonElement>("#new-repos");
 const stageChip = $<HTMLElement>("#stage");
+const renownChip = $<HTMLElement>("#renown");
 const timelapseLabel = $<HTMLElement>("#timelapse-label");
 
 let state: VillageState | null = null;
@@ -132,7 +133,11 @@ function updateHud(next: VillageState): void {
   stageChip.title =
     remaining !== null && progress.next
       ? `${progress.next.label}まで あと ${formatGold(remaining)} コミット`
-      : "最高段階に到達しました";
+      : "最高段階に到達しました。名声を重ねられます";
+  const bonus = Math.round((next.prestige.multiplier - 1) * 100);
+  renownChip.hidden = next.prestige.renown <= 0;
+  renownChip.textContent = `名声 +${bonus}%`;
+  renownChip.title = `転生 ${next.prestige.count} 回・名声 ${next.prestige.renown}`;
 
   const goal = next.buildings
     .filter((building) => building.toNextLevel > 0)

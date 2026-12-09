@@ -594,6 +594,42 @@ export class Panel {
     );
     sections.push(balanceCard);
 
+    // Prestige -------------------------------------------------------------
+    const prestigeCard = h("section", { class: "card prestige-card" }, h("h3", {}, "転生"));
+    prestigeCard.append(
+      h("p", { class: "muted" }, "村をたたんで、永続ボーナス「名声」に変えます。ゴールドと装飾はリセットされますが、コミット・実績・記録は残ります。"),
+      h(
+        "div",
+        { class: "prestige-stats" },
+        h("span", {}, "名声 " + state.prestige.renown),
+        h("span", {}, "生産 +" + Math.round((state.prestige.multiplier - 1) * 100) + "%"),
+        h("span", {}, "累計 " + state.prestige.totalCommits + " / " + state.prestige.requiredCommits),
+      ),
+      h("p", { class: "muted" }, "今回の獲得: +" + state.prestige.gain + " 名声"),
+    );
+    const prestigeButton = button(
+      state.prestige.canPrestige
+        ? "転生する"
+        : "転生まで あと " + (state.prestige.requiredCommits - state.prestige.totalCommits) + " コミット",
+      () => {
+        if (!state.prestige.canPrestige) return;
+        if (!confirm("転生するとゴールドと装飾がリセットされます。コミット・実績・記録は残ります。")) return;
+        void this.run(async () => {
+          try {
+            await api.prestige();
+            this.hooks.toast("転生しました。名声ボーナスが加わりました");
+            await this.hooks.refresh();
+            await this.reload();
+          } catch (error) {
+            this.hooks.toast(api.errorMessage(error), "error");
+          }
+        });
+      },
+    );
+    prestigeButton.disabled = !state.prestige.canPrestige;
+    prestigeCard.append(prestigeButton);
+    sections.push(prestigeCard);
+
     // Scenery --------------------------------------------------------------
     const sceneryCard = h("section", { class: "card" }, h("h3", {}, "景観"));
     const pickScenery = (patch: { timeOfDay?: string; season?: string; weather?: string }) => {
