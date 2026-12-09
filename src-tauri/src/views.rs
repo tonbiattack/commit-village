@@ -4,6 +4,7 @@ use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+use crate::achievements::{self, AchievementView};
 use crate::db;
 use crate::error::AppResult;
 use crate::game::{self, next_threshold};
@@ -42,6 +43,8 @@ pub struct WalletView {
     pub gold: i64,
     pub per_hour: f64,
     pub last_tick_at: i64,
+    /// Percentage bonus on production from decorations (0, 5, 10, ...).
+    pub income_bonus_percent: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -127,6 +130,7 @@ pub struct VillageState {
     pub settings: PublicSettings,
     pub decorations: Vec<String>,
     pub catalog: Vec<DecorationView>,
+    pub achievements: Vec<AchievementView>,
     pub generated_at: i64,
 }
 
@@ -163,6 +167,9 @@ pub fn build_state(
     let settings = Settings::load(conn)?;
     let mask_private = settings.bool("mask_private");
     let now = crate::now_ts();
+    // Evaluate achievements first: an unlock pays gold, and the wallet value
+    // returned below must already include that reward.
+    let achievements = achievements::refresh(conn, account_id, now)?;
 
     let account = conn
         .query_row(
@@ -336,6 +343,10 @@ pub fn build_state(
             gold,
             per_hour,
             last_tick_at,
+            income_bonus_percent: ((achievements::decoration_multiplier(decorations.len() as i64)
+                - 1.0)
+                * 100.0)
+                .round() as i64,
         },
         stats,
         totals: TotalsView {
@@ -361,6 +372,7 @@ pub fn build_state(
         settings: public_settings(&settings),
         decorations,
         catalog,
+        achievements,
         generated_at: now,
     })
 }
@@ -382,6 +394,7 @@ pub fn empty_state(
             gold: 0,
             per_hour: 0.0,
             last_tick_at: now,
+            income_bonus_percent: 0,
         },
         stats: StatsView::default(),
         totals: TotalsView::default(),
@@ -396,6 +409,7 @@ pub fn empty_state(
         },
         settings: public_settings(&settings),
         decorations: Vec::new(),
+        achievements: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

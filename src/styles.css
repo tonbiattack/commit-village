@@ -129,6 +129,114 @@ body {
   color: var(--accent);
 }
 
+.quest[hidden] {
+  display: none;
+}
+
+.quest {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  max-width: 460px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  color: var(--muted);
+  font-size: 11px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.quest strong {
+  color: var(--gold);
+  font-size: 12px;
+}
+
+.quest-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+  color: var(--text);
+  opacity: 0.75;
+}
+
+.achievements-card {
+  grid-column: 1 / -1;
+}
+
+.achievements {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.achievement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.achievement.unlocked {
+  border-color: rgba(255, 179, 90, 0.34);
+  background: linear-gradient(180deg, rgba(255, 179, 90, 0.09), rgba(255, 179, 90, 0.02));
+}
+
+.achievement-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.achievement-desc {
+  font-size: 11px;
+  color: var(--muted);
+  grid-column: 1;
+}
+
+.achievement-reward {
+  grid-row: 1;
+  grid-column: 2;
+  font-size: 11px;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.achievement-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.achievement-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.achievement.unlocked .achievement-bar > span {
+  background: var(--gold);
+}
+
+.achievement-progress {
+  grid-column: 1 / -1;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .stat-sub {
   font-size: 9.5px;
   color: var(--ink-faint);

@@ -1,6 +1,7 @@
 import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
 import type {
+  Achievement,
   Building,
   Decoration,
   RepoOption,
@@ -375,7 +376,17 @@ export class Panel {
       const decorations = h("div", { class: "deco-grid" });
       for (const item of state.catalog) decorations.append(this.decorationButton(item, state));
       sections.push(
-        h("section", { class: "card" }, h("h3", {}, "装飾"), h("p", { class: "muted" }, "ゴールドで村に飾りを追加できます。"), decorations),
+        h(
+          "section",
+          { class: "card" },
+          h("h3", {}, "装飾"),
+          h(
+            "p",
+            { class: "muted" },
+            `ゴールドで村に飾りを追加できます。1つごとに生産 +5%（最大 +35%、現在 +${state.wallet.incomeBonusPercent}%）。`,
+          ),
+          decorations,
+        ),
       );
     }
 
@@ -555,6 +566,13 @@ export class Panel {
       ),
       h(
         "section",
+        { class: "card achievements-card" },
+        h("h3", {}, `実績 ${state.achievements.filter((item) => item.unlocked).length}/${state.achievements.length}`),
+        h("p", { class: "muted" }, "村の営みが評価されるとゴールドがもらえます。"),
+        h("div", { class: "achievements" }, ...state.achievements.map((item) => this.achievementRow(item))),
+      ),
+      h(
+        "section",
         { class: "card" },
         h("h3", {}, "同期"),
         h(
@@ -569,6 +587,23 @@ export class Panel {
           h("dt", {}, "イベント"),
           h("dd", {}, String(state.totals.events)),
         ),
+      ),
+    );
+  }
+
+  private achievementRow(item: Achievement): HTMLElement {
+    const ratio = item.target > 0 ? Math.min(1, item.progress / item.target) : 1;
+    return h(
+      "div",
+      { class: `achievement${item.unlocked ? " unlocked" : ""}` },
+      h("span", { class: "achievement-name" }, item.name),
+      h("span", { class: "achievement-reward" }, item.unlocked ? `+${formatGold(item.reward)} G 獲得` : `+${formatGold(item.reward)} G`),
+      h("span", { class: "achievement-desc" }, item.description),
+      h("div", { class: "achievement-bar" }, h("span", { style: `width:${Math.round(ratio * 100)}%` })),
+      h(
+        "span",
+        { class: "achievement-progress" },
+        item.unlocked ? "達成" : `${formatGold(item.progress)} / ${formatGold(item.target)}`,
       ),
     );
   }

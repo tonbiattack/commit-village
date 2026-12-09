@@ -219,7 +219,7 @@ pub fn record_event(
     Ok(true)
 }
 
-/// Total gold per hour from all owned buildings.
+/// Total gold per hour from all owned buildings, boosted by decorations.
 pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
     let total_levels: i64 = conn.query_row(
         "SELECT COALESCE(SUM(b.level), 0)
@@ -229,7 +229,14 @@ pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
         params![account_id],
         |row| row.get(0),
     )?;
-    Ok(total_levels as f64 * GOLD_PER_LEVEL_HOUR)
+    let owned: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM decorations WHERE account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    Ok(total_levels as f64
+        * GOLD_PER_LEVEL_HOUR
+        * crate::achievements::decoration_multiplier(owned))
 }
 
 /// Applies offline/online production up to now.

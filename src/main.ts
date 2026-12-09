@@ -3,6 +3,7 @@ import "./styles.css";
 import * as api from "./api";
 import { formatGold, formatRate, relativeTime } from "./format";
 import { Panel } from "./panels";
+import { Sfx } from "./sound";
 import type { Building, SyncReport, VillageState } from "./types";
 import { VillageRenderer } from "./village";
 
@@ -22,11 +23,16 @@ const syncStatus = $<HTMLElement>("#sync-status");
 const syncButton = $<HTMLButtonElement>("#btn-sync");
 const hoverTip = $<HTMLElement>("#hover-tip");
 const toast = $<HTMLElement>("#toast");
+const quest = $<HTMLElement>("#quest");
 
 let state: VillageState | null = null;
 let rendererReady = false;
 let toastTimer = 0;
 let currentHover: Building | null = null;
+let previousLevels = new Map<number, number>();
+let knownAchievements = new Set<string>();
+let firstState = true;
+const sfx = new Sfx();
 
 function showToast(message: string, kind: "ok" | "error" = "ok"): void {
   toast.textContent = message;
@@ -45,12 +51,79 @@ function setSyncBusy(busy: boolean): void {
   syncStatus.dataset.kind = busy ? "busy" : state?.sync.lastError ? "error" : "idle";
 }
 
+function celebrateChanges(next: VillageState): void {
+  // The first render establishes the baseline; only later changes are celebrated.
+  if (firstState) {
+    firstState = false;
+    for (const building of next.buildings) previousLevels.set(building.repositoryId, building.level);
+    for (const achievement of next.achievements) knownAchievements.add(achievement.id);
+    return;
+  }
+  const grown: Building[] = [];
+  for (const building of next.buildings) {
+    const before = previousLevels.get(building.repositoryId);
+    if (before !== undefined && building.level > before) grown.push(building);
+    previousLevels.set(building.repositoryId, building.level);
+  }
+  if (grown.length > 0) {
+    for (const building of grown.slice(0, 2)) {
+      if (rendererReady) renderer.celebrate(building.repositoryId);
+    }
+    sfx.play("levelUp");
+    const first = grown[0];
+    showToast(
+      grown.length === 1
+        ? `${first.name} が Lv.${first.level} に育ちました`
+        : `${grown.length} 件の建物がレベルアップしました`,
+    );
+  }
+
+  const unlocked = next.achievements.filter(
+    (achievement) => achievement.unlocked && !knownAchievements.has(achievement.id),
+  );
+  for (const achievement of next.achievements) knownAchievements.add(achievement.id);
+  if (unlocked.length > 0) {
+    sfx.play("unlock");
+    if (rendererReady && next.buildings[0]) {
+      renderer.celebrate(next.buildings[0].repositoryId, true);
+    }
+    const names = unlocked.map((achievement) => achievement.name).join("・");
+    showToast(`実績解除「${names}」`);
+  }
+}
+
 function updateHud(next: VillageState): void {
   state = next;
+  sfx.setEnabled(next.settings.sound);
   gold.textContent = formatGold(next.wallet.gold);
+  gold.title =
+    next.wallet.incomeBonusPercent > 0
+      ? `装飾ボーナス +${next.wallet.incomeBonusPercent}% を含みます`
+      : "コントリビューションで貯まるゴールド";
   rate.textContent = formatRate(next.wallet.perHour);
   today.textContent = String(next.stats.today);
   buildings.textContent = String(next.buildings.length);
+
+  const goal = next.buildings
+    .filter((building) => building.toNextLevel > 0)
+    .sort((a, b) => a.toNextLevel - b.toNextLevel)[0];
+  if (goal) {
+    quest.hidden = false;
+    quest.replaceChildren();
+    const label = document.createElement("span");
+    label.textContent = "つぎのレベルまで";
+    const amount = document.createElement("strong");
+    amount.textContent = `${formatGold(goal.toNextLevel)} コミット`;
+    const name = document.createElement("span");
+    name.className = "quest-name";
+    name.textContent = goal.name;
+    quest.append(label, amount, name);
+  } else {
+    quest.hidden = true;
+  }
+
+  celebrateChanges(next);
+
   if (!next.sync.running) {
     if (next.sync.lastError) {
       syncStatus.textContent = "同期エラー";
@@ -83,11 +156,16 @@ async function sync(): Promise<void> {
   setSyncBusy(true);
   try {
     const report: SyncReport = await api.syncNow();
-    const summary =
-      report.errors.length > 0
-        ? `同期完了: ${report.commitsRewarded} コミット / ${report.errors.length} 件の警告`
-        : `同期完了: +${formatGold(report.gold)} G（${report.commitsRewarded} コミット）`;
-    showToast(summary, report.errors.length > 0 ? "error" : "ok");
+    if (report.errors.length === 0 && report.gold > 0) {
+      sfx.play("coin");
+      showToast(`同期完了 +${formatGold(report.gold)} G（${report.commitsRewarded} コミット）`);
+    } else {
+      const summary =
+        report.errors.length > 0
+          ? `同期完了: ${report.commitsRewarded} コミット / ${report.errors.length} 件の警告`
+          : `最新の状態です（${report.commitsRewarded} コミット）`;
+      showToast(summary, report.errors.length > 0 ? "error" : "ok");
+    }
   } catch (error) {
     showToast(api.errorMessage(error), "error");
   } finally {
@@ -98,8 +176,10 @@ async function sync(): Promise<void> {
 
 const renderer = new VillageRenderer(scene, canvas, {
   onSelect(building) {
-    if (building) void panel.open("building", building);
-    else panel.close();
+    if (building) {
+      sfx.play("click");
+      void panel.open("building", building);
+    } else panel.close();
   },
   onHover(building, clientX, clientY) {
     currentHover = building;
@@ -199,6 +279,12 @@ async function boot(): Promise<void> {
       if (document.hidden) return;
       void refresh();
     }, 60_000);
+
+    const bonus = await api.claimDailyBonus().catch(() => null);
+    if (bonus && bonus.gold > 0) {
+      sfx.play("daily");
+      showToast(`${bonus.streak}日つづけて開きました +${formatGold(bonus.gold)} G`);
+    }
 
     await api.showWindow().catch(() => undefined);
   } catch (error) {

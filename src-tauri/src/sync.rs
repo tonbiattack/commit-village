@@ -974,3 +974,61 @@ mod tests {
         assert_eq!(available, 0);
     }
 }
+
+/// End-to-end check against the real GitHub API. Ignored by default so the
+/// normal suite never touches the network; run it with a token in
+/// `COMMIT_VILLAGE_LIVE_TOKEN`:
+///
+/// ```text
+/// $env:COMMIT_VILLAGE_LIVE_TOKEN = (gh auth token)
+/// cargo test live_github -- --ignored
+/// ```
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use crate::db;
+    use crate::github::*;
+
+    #[test]
+    #[ignore = "live GitHub; set COMMIT_VILLAGE_LIVE_TOKEN"]
+    fn live_github_sync_rewards_real_commits() {
+        let token = std::env::var("COMMIT_VILLAGE_LIVE_TOKEN")
+            .expect("set COMMIT_VILLAGE_LIVE_TOKEN to a GitHub token with repo scope");
+        let api = GitHubHttp::new(token).unwrap();
+        let viewer = api.viewer().unwrap();
+        let mut repos = api.list_repos().unwrap();
+        assert!(!repos.is_empty(), "the token's account has no repositories");
+        repos.sort_by_key(|repo| repo.pushed_at.clone().unwrap_or_default());
+        repos.reverse();
+        repos.truncate(3);
+
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, &viewer.login, None, None).unwrap();
+        upsert_repositories(&conn, &viewer.login, &repos, 0).unwrap();
+        conn.execute(
+            "UPDATE repositories SET selected = 1 WHERE available = 1",
+            [],
+        )
+        .unwrap();
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let opts = SyncOptions {
+            include_branches: false,
+            max_branches: 0,
+            initial_days: 30,
+            max_pr_commits: 10,
+            max_repos: 3,
+        };
+        let report = sync_account(&conn, &api, &viewer.login, &opts, now).unwrap();
+        eprintln!(
+            "live sync: {} repos, {} commits seen, {} rewarded, {} gold",
+            report.repositories, report.commits_seen, report.commits_rewarded, report.gold
+        );
+        assert!(report.commits_seen > 0, "no commits in the last 30 days");
+        assert!(report.commits_rewarded > 0);
+        assert!(report.gold > 0);
+    }
+}
