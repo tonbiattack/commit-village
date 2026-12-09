@@ -22,6 +22,8 @@ export interface Building {
   toNextLevel: number;
   kind: BuildingKind;
   kindManual: boolean;
+  /** Custom position, 0..1 of the village length. null = auto layout. */
+  position?: number | null;
 }
 
 export interface Wallet {
@@ -119,6 +121,8 @@ export interface Decoration {
   cost: number;
   description: string;
   owned: boolean;
+  /** Custom offset, 0..1 of the village length. null = auto layout. */
+  position?: number | null;
 }
 
 export interface TokenReport {
