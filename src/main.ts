@@ -220,6 +220,16 @@ const renderer = new VillageRenderer(scene, canvas, {
       void panel.open("building", building);
     } else panel.close();
   },
+  onPlace(kind, refId, x) {
+    void api
+      .movePlacement(kind, refId, x)
+      .then((next) => {
+        state = next;
+        updateHud(next);
+        if (rendererReady) renderer.update(next);
+      })
+      .catch((error) => showToast(api.errorMessage(error), "error"));
+  },
   onHover(building, clientX, clientY) {
     currentHover = building;
     if (!building) {

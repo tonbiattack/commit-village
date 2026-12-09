@@ -39,6 +39,8 @@ pub struct BuildingView {
     pub kind: String,
     /// True when the user picked the kind themselves.
     pub kind_manual: bool,
+    /// Custom position as a fraction of the village length. `None` = auto.
+    pub position: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,6 +124,8 @@ pub struct DecorationView {
     pub cost: i64,
     pub description: String,
     pub owned: bool,
+    /// Custom offset as a fraction of the village length. `None` = auto.
+    pub position: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -352,6 +356,20 @@ pub fn build_state(
         )
         .optional()?;
 
+    let mut placements: std::collections::HashMap<(String, String), f64> =
+        std::collections::HashMap::new();
+    let mut placement_stmt = conn.prepare("SELECT kind, ref_id, x FROM placements")?;
+    for row in placement_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, f64>(2)?,
+        ))
+    })? {
+        let (kind, ref_id, x) = row?;
+        placements.insert((kind, ref_id), x);
+    }
+
     let mut stmt = conn.prepare(
         "SELECT b.repository_id, r.owner, r.name, r.full_name, b.language, b.level,
                 b.rewarded_commits,
@@ -383,8 +401,9 @@ pub fn build_state(
         } else {
             auto.to_string()
         };
+        let repository_id: i64 = row.get(0)?;
         Ok(BuildingView {
-            repository_id: row.get(0)?,
+            repository_id,
             owner: if masked { "非公開".into() } else { owner },
             name: if masked {
                 "非公開リポジトリ".into()
@@ -409,6 +428,9 @@ pub fn build_state(
             to_next_level: (next - rewarded).max(0),
             kind,
             kind_manual,
+            position: placements
+                .get(&("building".to_string(), repository_id.to_string()))
+                .copied(),
         })
     })?;
     let mut buildings = Vec::new();
@@ -510,6 +532,9 @@ pub fn build_state(
             cost: def.cost,
             description: def.description.to_string(),
             owned: decorations.iter().any(|id| id == def.id),
+            position: placements
+                .get(&("decoration".to_string(), def.id.to_string()))
+                .copied(),
         })
         .collect();
 
@@ -642,6 +667,7 @@ pub fn empty_state(
                 cost: def.cost,
                 description: def.description.to_string(),
                 owned: false,
+                position: None,
             })
             .collect(),
         generated_at: now,
@@ -908,6 +934,30 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].repository, "非公開リポジトリ");
         assert!(events[0].title.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn custom_placements_are_attached_to_buildings() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        crate::game::ensure_building(&conn, 2, Some("TypeScript"))?;
+        conn.execute(
+            "INSERT INTO placements (kind, ref_id, x) VALUES ('building', '2', 0.25)",
+            [],
+        )?;
+
+        let state = build_state(&conn, "a", false, false, &RuntimeSync::default())?;
+        let building = state
+            .buildings
+            .iter()
+            .find(|building| building.repository_id == 2)
+            .expect("building");
+        assert_eq!(building.position, Some(0.25));
+        assert!(state
+            .catalog
+            .iter()
+            .all(|decoration| decoration.position.is_none()));
         Ok(())
     }
 

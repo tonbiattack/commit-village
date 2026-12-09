@@ -933,6 +933,54 @@ fn apply_balance_preset(conn: &Connection, preset: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Moves a building or decoration. `x` is a fraction of the village
+/// length, so the layout stays sensible after a window resize.
+#[tauri::command]
+pub fn move_placement(
+    app: AppHandle,
+    kind: String,
+    ref_id: String,
+    x: f64,
+) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_settings_connection(&state, |conn| apply_placement(conn, &kind, &ref_id, x))?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn reset_placements(app: AppHandle) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_settings_connection(&state, clear_placements)?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+pub(crate) fn apply_placement(
+    conn: &Connection,
+    kind: &str,
+    ref_id: &str,
+    x: f64,
+) -> AppResult<()> {
+    if kind != "building" && kind != "decoration" {
+        return Err(AppError::msg("配置の種類が不正です"));
+    }
+    if !x.is_finite() || !(0.0..=1.0).contains(&x) {
+        return Err(AppError::msg("配置の位置が不正です"));
+    }
+    conn.execute(
+        "INSERT INTO placements (kind, ref_id, x) VALUES (?1, ?2, ?3)
+         ON CONFLICT(kind, ref_id) DO UPDATE SET x = excluded.x",
+        params![kind, ref_id, x],
+    )?;
+    Ok(())
+}
+
+fn clear_placements(conn: &Connection) -> AppResult<()> {
+    conn.execute("DELETE FROM placements", [])?;
+    Ok(())
+}
+
 /// Manual override of a building's look. `kind = None` restores the guess.
 #[tauri::command]
 pub fn set_building_kind(
@@ -1405,5 +1453,31 @@ mod history_tests {
         );
         assert!(decode_base64("***").is_none());
         assert!(decode_base64("a").is_none());
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn placements_are_clamped_and_reset() -> AppResult<()> {
+        let conn = crate::db::open_memory()?;
+        apply_placement(&conn, "building", "2", 0.4)?;
+        apply_placement(&conn, "building", "2", 0.7)?;
+        let x: f64 = conn.query_row(
+            "SELECT x FROM placements WHERE kind = 'building' AND ref_id = '2'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(x, 0.7);
+        assert!(apply_placement(&conn, "building", "2", 1.5).is_err());
+        assert!(apply_placement(&conn, "tree", "2", 0.5).is_err());
+        assert!(apply_placement(&conn, "decoration", "lamp", 0.0).is_ok());
+
+        clear_placements(&conn)?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM placements", [], |row| row.get(0))?;
+        assert_eq!(count, 0);
+        Ok(())
     }
 }

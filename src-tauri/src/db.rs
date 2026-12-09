@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -154,6 +154,17 @@ CREATE TABLE IF NOT EXISTS villager_agents (
 CREATE INDEX IF NOT EXISTS idx_villager_agents_account ON villager_agents(account_id, id);
 "#;
 
+/// User placement overrides. `x` is a fraction of the whole village
+/// length (0 = far left, 1 = far right); the renderer scales it.
+pub const SCHEMA_V7: &str = r#"
+CREATE TABLE IF NOT EXISTS placements (
+    kind        TEXT NOT NULL,
+    ref_id      TEXT NOT NULL,
+    x           REAL NOT NULL,
+    PRIMARY KEY (kind, ref_id)
+);
+"#;
+
 pub const SCHEMA_V5: &str = r#"
 CREATE TABLE IF NOT EXISTS snapshots (
     account_id          TEXT NOT NULL,
@@ -232,6 +243,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 6 {
         conn.execute_batch(SCHEMA_V6)?;
+    }
+    if version < 7 {
+        conn.execute_batch(SCHEMA_V7)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

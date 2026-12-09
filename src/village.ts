@@ -1,5 +1,5 @@
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
 import { resolvePhase, resolveSeason, resolveWeather, type SceneryWeather } from './scenery';
@@ -37,6 +37,7 @@ interface HouseEntry {
 interface VillageCallbacks {
   onSelect(building: Building): void;
   onHover(building: Building | null, clientX: number, clientY: number): void;
+  onPlace(kind: 'building' | 'decoration', refId: string, x: number): void;
 }
 
 interface Spark {
@@ -143,8 +144,19 @@ export class VillageRenderer {
   private dragStartScroll = 0;
   private dragMoved = false;
   private suppressClick = false;
+  private contentWidth = 0;
+  private decoNodes: { id: string; node: Graphics }[] = [];
+  private drag: {
+    kind: 'building' | 'decoration';
+    refId: string;
+    node: Container;
+    startClientX: number;
+    startNodeX: number;
+    moved: boolean;
+  } | null = null;
   private animations = true;
   private lowPower = false;
+  private clickThrough = false;
   private elapsed = 0;
   private hovered: Building | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -201,6 +213,7 @@ export class VillageRenderer {
     this.state = state;
     this.animations = state.settings.animations;
     this.lowPower = state.settings.lowPower;
+    this.clickThrough = state.settings.clickThrough;
     this.app && (this.app.ticker.maxFPS = this.lowPower ? 15 : 30);
     this.rebuild();
   }
@@ -473,6 +486,7 @@ export class VillageRenderer {
     this.agents = [];
     this.agentsSignature = '';
     this.tint = seasonalTint(this.season);
+    this.contentWidth = this.computeContentWidth(width);
     this.drawSky(width, height);
     this.drawGround(width, height);
     this.drawLandmarks(width, height);
@@ -571,86 +585,252 @@ export class VillageRenderer {
     const palette = PALETTES[this.phase];
     const horizon = Math.round(height * 0.62);
     const layer = this.decoLayer;
-    const g = new Graphics();
-    const tree = (x: number, y: number, scale: number) => {
+    const tree = (g: Graphics, x: number, y: number, scale: number) => {
       const foliage = this.tint.foliage ?? 0x2f5a34;
       g.rect(x - 3 * scale, y - 26 * scale, 6 * scale, 26 * scale).fill(0x4a3625);
       g.circle(x, y - 34 * scale, 15 * scale).fill(foliage);
       g.circle(x - 10 * scale, y - 27 * scale, 11 * scale).fill(lerpColor(foliage, 0xffffff, 0.12));
       g.circle(x + 10 * scale, y - 27 * scale, 11 * scale).fill(lerpColor(foliage, 0x000000, 0.15));
     };
-    const lamp = (x: number, y: number, scale: number) => {
+    const lamp = (g: Graphics, x: number, y: number, scale: number) => {
       g.rect(x - 2 * scale, y - 40 * scale, 4 * scale, 40 * scale).fill(0x33322c);
       g.rect(x - 8 * scale, y - 44 * scale, 16 * scale, 4 * scale).fill(0x33322c);
       g.circle(x, y - 38 * scale, 8 * scale).fill(0x33322c);
       g.circle(x, y - 38 * scale, 6 * scale).fill(palette.lit ? 0xffd98a : 0xe8e2cc, palette.lit ? 0.95 : 0.6);
       if (palette.lit) g.circle(x, y - 38 * scale, 22 * scale).fill(0xffc861, 0.12);
     };
-    // Default scenery so the strip never looks empty.
-    tree(Math.max(28, width * 0.04), horizon + 20, 1.1);
-    tree(Math.min(width - 30, width * 0.96), horizon + 26, 1.3);
+
+    // Default scenery so the strip never looks empty. Not draggable.
+    const base = new Graphics();
+    tree(base, Math.max(28, width * 0.04), horizon + 20, 1.1);
+    tree(base, Math.min(width - 30, width * 0.96), horizon + 26, 1.3);
+    layer.addChild(base);
+
+    const add = (
+      id: string,
+      draw: (g: Graphics) => void,
+      minX: number,
+      minY: number,
+      maxX: number,
+      maxY: number,
+    ) => {
+      const node = new Graphics();
+      draw(node);
+      const offset = this.decorationOffset(id);
+      node.x = offset;
+      node.eventMode = 'static';
+      node.cursor = 'grab';
+      node.hitArea = new Rectangle(
+        minX,
+        minY,
+        Math.max(24, maxX - minX),
+        Math.max(24, maxY - minY),
+      );
+      node.on('pointerdown', (event) => {
+        if (this.clickThrough) return;
+        this.beginDrag('decoration', id, node, event.clientX, offset);
+      });
+      layer.addChild(node);
+      this.decoNodes.push({ id, node });
+    };
+
     if (owned.has('lamp')) {
-      lamp(width * 0.18, horizon + 60, 1);
-      lamp(width * 0.72, horizon + 66, 1);
+      add(
+        'lamp',
+        (g) => {
+          lamp(g, width * 0.18, horizon + 60, 1);
+          lamp(g, width * 0.72, horizon + 66, 1);
+        },
+        width * 0.18 - 30,
+        horizon + 10,
+        width * 0.72 + 30,
+        horizon + 72,
+      );
     }
     if (owned.has('tree')) {
-      tree(width * 0.28, horizon + 58, 1);
-      tree(width * 0.55, horizon + 50, 0.85);
+      add(
+        'tree',
+        (g) => {
+          tree(g, width * 0.28, horizon + 58, 1);
+          tree(g, width * 0.55, horizon + 50, 0.85);
+        },
+        width * 0.28 - 28,
+        horizon + 12,
+        width * 0.55 + 28,
+        horizon + 60,
+      );
     }
     if (owned.has('bench')) {
-      const x = width * 0.45;
-      const y = horizon + 84;
-      g.rect(x - 22, y - 8, 44, 5).fill(0x8a5f36);
-      g.rect(x - 22, y - 16, 44, 4).fill(0x9c6c3e);
-      g.rect(x - 18, y - 8, 4, 10).fill(0x4a3a26);
-      g.rect(x + 14, y - 8, 4, 10).fill(0x4a3a26);
+      add(
+        'bench',
+        (g) => {
+          const x = width * 0.45;
+          const y = horizon + 84;
+          g.rect(x - 22, y - 8, 44, 5).fill(0x8a5f36);
+          g.rect(x - 22, y - 16, 44, 4).fill(0x9c6c3e);
+          g.rect(x - 18, y - 8, 4, 10).fill(0x4a3a26);
+          g.rect(x + 14, y - 8, 4, 10).fill(0x4a3a26);
+        },
+        width * 0.45 - 26,
+        horizon + 64,
+        width * 0.45 + 26,
+        horizon + 96,
+      );
     }
     if (owned.has('well')) {
-      const x = width * 0.63;
-      const y = horizon + 88;
-      g.ellipse(x, y, 20, 7).fill(0x6c6a5e);
-      g.rect(x - 16, y - 18, 5, 18).fill(0x6c6a5e);
-      g.rect(x + 11, y - 18, 5, 18).fill(0x6c6a5e);
-      g.poly([x - 24, y - 18, x, y - 34, x + 24, y - 18]).fill(0x7a4a33);
-      g.circle(x, y - 3, 12).fill(0x243a4a);
+      add(
+        'well',
+        (g) => {
+          const x = width * 0.63;
+          const y = horizon + 88;
+          g.ellipse(x, y, 20, 7).fill(0x6c6a5e);
+          g.rect(x - 16, y - 18, 5, 18).fill(0x6c6a5e);
+          g.rect(x + 11, y - 18, 5, 18).fill(0x6c6a5e);
+          g.poly([x - 24, y - 18, x, y - 34, x + 24, y - 18]).fill(0x7a4a33);
+          g.circle(x, y - 3, 12).fill(0x243a4a);
+        },
+        width * 0.63 - 28,
+        horizon + 50,
+        width * 0.63 + 28,
+        horizon + 98,
+      );
     }
     if (owned.has('fountain')) {
-      const x = width * 0.5;
-      const y = horizon + 96;
-      g.ellipse(x, y, 30, 10).fill(0x8d8a7a);
-      g.ellipse(x, y - 2, 25, 7).fill(0x4f7d96);
-      g.rect(x - 4, y - 22, 8, 20).fill(0x8d8a7a);
-      g.circle(x, y - 26, 7).fill(0x6fa3bd, 0.9);
+      add(
+        'fountain',
+        (g) => {
+          const x = width * 0.5;
+          const y = horizon + 96;
+          g.ellipse(x, y, 30, 10).fill(0x8d8a7a);
+          g.ellipse(x, y - 2, 25, 7).fill(0x4f7d96);
+          g.rect(x - 4, y - 22, 8, 20).fill(0x8d8a7a);
+          g.circle(x, y - 26, 7).fill(0x6fa3bd, 0.9);
+        },
+        width * 0.5 - 34,
+        horizon + 58,
+        width * 0.5 + 34,
+        horizon + 108,
+      );
     }
     if (owned.has('signpost')) {
-      const x = width * 0.1;
-      const y = horizon + 50;
-      g.rect(x - 2, y - 30, 4, 30).fill(0x6b4c30);
-      g.rect(x - 14, y - 38, 30, 12).fill(0x8a5f36);
-      g.rect(x - 10, y - 35, 18, 2).fill(0xe3d6b4, 0.7);
+      add(
+        'signpost',
+        (g) => {
+          const x = width * 0.1;
+          const y = horizon + 50;
+          g.rect(x - 2, y - 30, 4, 30).fill(0x6b4c30);
+          g.rect(x - 14, y - 38, 30, 12).fill(0x8a5f36);
+          g.rect(x - 10, y - 35, 18, 2).fill(0xe3d6b4, 0.7);
+        },
+        width * 0.1 - 18,
+        horizon + 8,
+        width * 0.1 + 20,
+        horizon + 54,
+      );
     }
     if (owned.has('flowerbed')) {
-      for (let i = 0; i < 7; i += 1) {
-        const x = width * 0.34 + i * 14;
-        const y = horizon + 112;
-        g.rect(x, y, 2, 8).fill(0x2f5a34);
-        g.circle(x + 1, y - 2, 3).fill([0xd96f7a, 0xe0b34c, 0xb48ad4][i % 3]);
-      }
+      add(
+        'flowerbed',
+        (g) => {
+          for (let i = 0; i < 7; i += 1) {
+            const x = width * 0.34 + i * 14;
+            const y = horizon + 112;
+            g.rect(x, y, 2, 8).fill(0x2f5a34);
+            g.circle(x + 1, y - 2, 3).fill([0xd96f7a, 0xe0b34c, 0xb48ad4][i % 3]);
+          }
+        },
+        width * 0.34 - 6,
+        horizon + 100,
+        width * 0.34 + 102,
+        horizon + 124,
+      );
     }
     if (owned.has('flag')) {
-      const x = width * 0.87;
-      const y = horizon + 44;
-      g.rect(x - 2, y - 52, 4, 52).fill(0x5a5346);
-      g.poly([x + 2, y - 52, x + 30, y - 45, x + 2, y - 38]).fill(0xc2564b);
+      add(
+        'flag',
+        (g) => {
+          const x = width * 0.87;
+          const y = horizon + 44;
+          g.rect(x - 2, y - 52, 4, 52).fill(0x5a5346);
+          g.poly([x + 2, y - 52, x + 30, y - 45, x + 2, y - 38]).fill(0xc2564b);
+        },
+        width * 0.87 - 8,
+        horizon - 12,
+        width * 0.87 + 34,
+        horizon + 48,
+      );
     }
     if (owned.has('lantern')) {
-      const x = width * 0.3;
-      const y = horizon + 74;
-      g.rect(x - 1, y - 34, 2, 34).fill(0x4a3a26);
-      g.roundRect(x - 8, y - 34, 16, 12, 3).fill(0xc2564b);
-      g.circle(x, y - 28, 14).fill(0xffc861, palette.lit ? 0.16 : 0.05);
+      add(
+        'lantern',
+        (g) => {
+          const x = width * 0.3;
+          const y = horizon + 74;
+          g.rect(x - 1, y - 34, 2, 34).fill(0x4a3a26);
+          g.roundRect(x - 8, y - 34, 16, 12, 3).fill(0xc2564b);
+          g.circle(x, y - 28, 14).fill(0xffc861, palette.lit ? 0.16 : 0.05);
+        },
+        width * 0.3 - 18,
+        horizon + 34,
+        width * 0.3 + 18,
+        horizon + 78,
+      );
     }
-    layer.addChild(g);
+  }
+
+  /** Village length in pixels, including custom placements. */
+  private computeContentWidth(width: number): number {
+    const buildings = this.state?.buildings ?? [];
+    const widths = buildings.map((b) => 58 + Math.min(b.level, 10) * 3.4);
+    const total = widths.length
+      ? widths.reduce((sum, w) => sum + w + 26, 0) - 26
+      : 0;
+    const base = Math.max(total, width - 48);
+    let content = base;
+    buildings.forEach((building, index) => {
+      if (building.position == null) return;
+      content = Math.max(content, building.position * base + widths[index] / 2 + 24);
+    });
+    return content;
+  }
+
+  private decorationOffset(id: string): number {
+    const decoration = this.state?.catalog.find((item) => item.id === id);
+    if (decoration?.position == null) return 0;
+    return decoration.position * this.contentWidth;
+  }
+
+  private beginDrag(
+    kind: 'building' | 'decoration',
+    refId: string,
+    node: Container,
+    clientX: number,
+    startNodeX: number,
+  ): void {
+    if (this.clickThrough) return;
+    this.drag = { kind, refId, node, startClientX: clientX, startNodeX, moved: false };
+    this.suppressClick = true;
+  }
+
+  private updateDrag(clientX: number): void {
+    if (!this.drag) return;
+    const delta = clientX - this.drag.startClientX;
+    if (Math.abs(delta) > 3) this.drag.moved = true;
+    this.drag.node.x = Math.min(
+      Math.max(this.drag.startNodeX + delta, 0),
+      this.contentWidth,
+    );
+  }
+
+  private endDrag(): void {
+    const drag = this.drag;
+    this.drag = null;
+    if (!drag) return;
+    if (drag.moved && this.contentWidth > 0) {
+      const fraction = drag.node.x / this.contentWidth;
+      this.callbacks.onPlace(drag.kind, drag.refId, Math.min(Math.max(fraction, 0), 1));
+    }
+    setTimeout(() => (this.suppressClick = false), 200);
   }
 
   private layoutHouses(width: number, height: number): void {
@@ -663,11 +843,19 @@ export class VillageRenderer {
     const total = buildings.length
       ? widths.reduce((sum, w) => sum + w + gap, 0) - gap
       : 0;
-    this.maxScroll = Math.max(0, total - width + 48);
+    const contentWidth = this.contentWidth;
+    this.maxScroll = Math.max(0, contentWidth - width + 48);
     let x = total < width - 48 ? (width - total) / 2 : 24;
     buildings.forEach((building, index) => {
       const houseWidth = widths[index];
-      const cx = x + houseWidth / 2;
+      const custom = building.position;
+      const cx =
+        custom == null
+          ? x + houseWidth / 2
+          : Math.min(
+              Math.max(custom * contentWidth, houseWidth / 2 + 2),
+              contentWidth - houseWidth / 2 - 2,
+            );
       const node = this.drawHouse(building, houseWidth, baseY);
       node.x = cx;
       node.y = baseY;
@@ -685,10 +873,14 @@ export class VillageRenderer {
         if (this.suppressClick) return;
         this.callbacks.onSelect(building);
       });
+      node.on('pointerdown', (event) => {
+        if (this.clickThrough) return;
+        this.beginDrag('building', String(building.repositoryId), node, event.clientX, cx);
+      });
       this.buildingLayer.addChild(node);
       this.houses.push({ building, node, x: cx, width: houseWidth });
       this.spawnVillagers(building, cx, baseY, node);
-      x += houseWidth + gap;
+      if (custom == null) x += houseWidth + gap;
     });
     this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
     this.stageRoot.x = -this.scrollX;
@@ -979,12 +1171,17 @@ export class VillageRenderer {
     canvas.addEventListener('pointermove', (event) => {
       this.lastPointer.x = event.clientX;
       this.lastPointer.y = event.clientY;
+      if (this.drag) {
+        this.updateDrag(event.clientX);
+        return;
+      }
       if (!this.dragging) return;
       const delta = event.clientX - this.dragStartX;
       if (Math.abs(delta) > 4) this.dragMoved = true;
       this.setScroll(this.dragStartScroll - delta);
     });
     const end = () => {
+      this.endDrag();
       if (this.dragMoved) {
         this.suppressClick = true;
         setTimeout(() => (this.suppressClick = false), 60);

@@ -674,6 +674,29 @@ export class Panel {
     );
     sections.push(sceneryCard);
 
+    // Placement ------------------------------------------------------------
+    const placementCard = h("section", { class: "card" }, h("h3", {}, "村の配置"));
+    placementCard.append(
+      h(
+        "p",
+        { class: "field-hint" },
+        "村の建物と装飾はドラッグで動かせます。位置は保存され、次に起動したときも同じ場所に並びます。自動配置に戻すこともできます。",
+      ),
+      h(
+        "div",
+        { class: "preset-row" },
+        button("配置を自動に戻す", () => {
+          void this.run(async () => {
+            this.state = await api.resetPlacements();
+            this.hooks.toast("配置を自動に戻しました");
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        }),
+      ),
+    );
+    sections.push(placementCard);
+
     // Agents ---------------------------------------------------------------
     const agentsCard = h("section", { class: "card" }, h("h3", {}, "AIエージェント"));
     agentsCard.append(

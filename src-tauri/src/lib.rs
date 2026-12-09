@@ -81,6 +81,8 @@ pub fn run() {
             commands::set_scenery,
             commands::set_building_kind,
             commands::dismiss_new_repositories,
+            commands::move_placement,
+            commands::reset_placements,
             commands::adopt_new_repositories,
             commands::add_agent,
             commands::update_agent,
