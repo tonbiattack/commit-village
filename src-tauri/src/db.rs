@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -112,6 +112,18 @@ CREATE INDEX IF NOT EXISTS idx_repositories_selected
     ON repositories (selected);
 "#;
 
+/// v2 adds achievements. The table only records what was unlocked and when;
+/// progress is derived from the existing activity tables, so no history has to
+/// be backfilled.
+pub const SCHEMA_V2: &str = r#"
+CREATE TABLE IF NOT EXISTS achievements (
+    account_id      TEXT NOT NULL,
+    achievement_id  TEXT NOT NULL,
+    unlocked_at     INTEGER NOT NULL,
+    PRIMARY KEY (account_id, achievement_id)
+);
+"#;
+
 /// Default settings. Rewards and timings are deliberately data, not constants,
 /// so they can be tuned without a schema migration.
 pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
@@ -162,6 +174,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;
+    }
+    if version < 2 {
+        conn.execute_batch(SCHEMA_V2)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

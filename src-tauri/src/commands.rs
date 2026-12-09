@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::achievements::{self, DailyBonus};
 use crate::db;
 use crate::demo;
 use crate::error::{AppError, AppResult};
@@ -568,6 +569,33 @@ pub fn buy_decoration(app: AppHandle, id: String) -> AppResult<VillageState> {
     }
     notify(&app);
     collect_state_inner(&state)
+}
+
+/// Claims today's welcome-back bonus. Safe to call on every launch: a second
+/// call on the same local day returns `alreadyClaimed` and pays nothing.
+#[tauri::command]
+pub fn claim_daily_bonus(app: AppHandle) -> AppResult<DailyBonus> {
+    let state = app.state::<AppState>();
+    let bonus = {
+        let conn = lock(&state.db);
+        let demo_mode = is_demo(&conn)?;
+        drop(conn);
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            achievements::claim_daily_bonus(conn, "demo", crate::now_ts())?
+        } else {
+            let conn = lock(&state.db);
+            let account = active_account(&conn)?
+                .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+            achievements::claim_daily_bonus(&conn, &account, crate::now_ts())?
+        }
+    };
+    if bonus.gold > 0 {
+        notify(&app);
+    }
+    Ok(bonus)
 }
 
 pub(crate) fn run_sync(app: &AppHandle) -> AppResult<SyncReport> {

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod achievements;
 mod commands;
 mod db;
 mod demo;
@@ -74,6 +75,7 @@ pub fn run() {
             commands::update_settings,
             commands::set_demo_mode,
             commands::buy_decoration,
+            commands::claim_daily_bonus,
             commands::sync_now,
             commands::public_settings,
             commands::active_account_view,

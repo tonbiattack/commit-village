@@ -25,6 +25,15 @@ interface VillageCallbacks {
   onHover(building: Building | null, clientX: number, clientY: number): void;
 }
 
+interface Spark {
+  node: Graphics;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  spin: number;
+}
+
 type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
 
 const PALETTES: Record<DayPhase, Palette> = {
@@ -89,6 +98,8 @@ export class VillageRenderer {
   private villagerLayer = new Container();
   private overlay = new Graphics();
   private sky = new Graphics();
+  private fxLayer = new Container();
+  private sparks: Spark[] = [];
   private sceneWidth = 0;
   private sceneHeight = 0;
   private state: VillageState | null = null;
@@ -128,7 +139,7 @@ export class VillageRenderer {
     });
     this.app = app;
     app.stage.addChild(this.sky, this.stageRoot);
-    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.villagerLayer, this.overlay);
+    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.fxLayer, this.villagerLayer, this.overlay);
     app.ticker.add((ticker) => this.tick(ticker.deltaMS));
     app.ticker.maxFPS = 30;
 
@@ -154,6 +165,33 @@ export class VillageRenderer {
     this.rebuild();
   }
 
+  /** Sparkles above one house: used for level-ups and reward payouts. */
+  celebrate(repositoryId: number, gold = false): void {
+    if (!this.app || !this.animations) return;
+    const house = this.houses.find((entry) => entry.building.repositoryId === repositoryId);
+    if (!house) return;
+    const palette = gold
+      ? [0xffd66b, 0xfff3c4, 0xf5a623, 0xffffff]
+      : [0xbff0d9, 0xffffff, 0xffd3e0];
+    for (let i = 0; i < 22; i += 1) {
+      const radius = 2.2 + Math.random() * 2.4;
+      const node = new Graphics().circle(0, 0, radius).fill(palette[i % palette.length]);
+      node.x = house.x + (Math.random() - 0.5) * house.width * 0.7;
+      node.y = house.node.y - 76 + (Math.random() - 0.5) * 26;
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
+      const speed = 60 + Math.random() * 150;
+      this.fxLayer.addChild(node);
+      this.sparks.push({
+        node,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0,
+        maxLife: 0.7 + Math.random() * 0.5,
+        spin: (Math.random() - 0.5) * 5,
+      });
+    }
+  }
+
   resize(): void {
     if (!this.app) return;
     const width = this.container.clientWidth;
@@ -167,6 +205,8 @@ export class VillageRenderer {
 
   private rebuild(): void {
     if (!this.app || !this.state) return;
+    for (const spark of this.sparks) spark.node.destroy();
+    this.sparks = [];
     this.clearLayer(this.buildingLayer);
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
@@ -411,7 +451,7 @@ export class VillageRenderer {
       g.rect(left + w * 0.4, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
     }
     if (!daylight && palette.lit) {
-      g.circle(left + w * 0.5, windowY + windowSize / 2, Math.max(18, w * 0.32)).fill(0xffc861, 0.08);
+      g.circle(left + w * 0.5, windowY + windowSize / 2, Math.max(16, w * 0.26)).fill(0xffc861, 0.05);
     }
     // level pips
     const pips = Math.min(building.level, 10);
@@ -493,6 +533,22 @@ export class VillageRenderer {
         villager.node.x = x;
         villager.node.scale.x = Math.cos(this.elapsed * villager.speed + villager.phase) >= 0 ? 1 : -1;
         villager.node.y += Math.sin(this.elapsed * 5 + villager.phase) * 0.05;
+      }
+      for (let index = this.sparks.length - 1; index >= 0; index -= 1) {
+        const spark = this.sparks[index];
+        spark.life += deltaMs / 1000;
+        const progress = spark.life / spark.maxLife;
+        if (progress >= 1) {
+          spark.node.destroy();
+          this.sparks.splice(index, 1);
+          continue;
+        }
+        spark.vy += 380 * (deltaMs / 1000);
+        spark.node.x += spark.vx * (deltaMs / 1000);
+        spark.node.y += spark.vy * (deltaMs / 1000);
+        spark.node.rotation += spark.spin * (deltaMs / 1000);
+        spark.node.alpha = 1 - progress * progress;
+        spark.node.scale.set(1 - progress * 0.5);
       }
     }
     if (!this.animations) {

@@ -24,6 +24,24 @@ export interface Wallet {
   gold: number;
   perHour: number;
   lastTickAt: number;
+  incomeBonusPercent: number;
+}
+
+export interface Achievement {
+  id: string;
+  name: string;
+  description: string;
+  target: number;
+  progress: number;
+  reward: number;
+  unlocked: boolean;
+  unlockedAt: number | null;
+}
+
+export interface DailyBonus {
+  gold: number;
+  streak: number;
+  alreadyClaimed: boolean;
 }
 
 export interface DayCount {
@@ -95,6 +113,7 @@ export interface VillageState {
   settings: PublicSettings;
   decorations: string[];
   catalog: Decoration[];
+  achievements: Achievement[];
   generatedAt: number;
 }
 
@@ -132,3 +151,4 @@ export interface SyncReport {
   errors: string[];
   rateLimited: boolean;
 }
+
