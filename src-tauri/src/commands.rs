@@ -603,6 +603,60 @@ pub fn update_agent(app: AppHandle, id: i64, status: String) -> AppResult<Villag
 /// decorations, and turns the run into permanent renown.
 /// Spends gold to raise one production facility by a level.
 #[tauri::command]
+pub fn create_village(app: AppHandle, name: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villages::create(conn, account, &name, crate::now_ts()).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn rename_village(app: AppHandle, id: i64, name: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villages::rename(conn, account, id, &name)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn delete_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villages::delete(conn, account, id).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn set_active_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villages::set_active(conn, account, id)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn set_village_repositories(
+    app: AppHandle,
+    id: i64,
+    repository_ids: Vec<i64>,
+) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villages::set_repos(conn, account, id, &repository_ids)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
 pub fn upgrade_facility(app: AppHandle, id: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {

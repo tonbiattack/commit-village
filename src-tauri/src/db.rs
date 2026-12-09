@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -167,6 +167,29 @@ CREATE TABLE IF NOT EXISTS placements (
 
 /// v8 stores per-facility upgrade levels. A missing row means level 0, so the
 /// upgrade is a strict gold sink layered on top of decorations.
+pub const SCHEMA_V10: &str = r#"
+CREATE TABLE IF NOT EXISTS villages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id  TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS village_repositories (
+    village_id     INTEGER NOT NULL,
+    repository_id  INTEGER NOT NULL,
+    PRIMARY KEY (village_id, repository_id)
+);
+
+INSERT INTO villages (account_id, name, created_at, active)
+SELECT a.id, 'わが村', 0, 1 FROM accounts a
+WHERE NOT EXISTS (SELECT 1 FROM villages v WHERE v.account_id = a.id);
+
+INSERT OR IGNORE INTO village_repositories (village_id, repository_id)
+SELECT v.id, r.id FROM villages v JOIN repositories r ON r.account_id = v.account_id;
+"#;
+
 pub const SCHEMA_V9: &str = r#"
 ALTER TABLE villager_agents ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;
 
@@ -272,6 +295,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 9 {
         conn.execute_batch(SCHEMA_V9)?;
+    }
+    if version < 10 {
+        conn.execute_batch(SCHEMA_V10)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

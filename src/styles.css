@@ -1225,3 +1225,26 @@ label.toggle input:checked::after {
   font-size: 12px;
   white-space: nowrap;
 }
+
+.village-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(188, 206, 226, 0.1);
+}
+.village-row strong {
+  font-size: 13px;
+}
+.village-active {
+  color: #7ee0c8;
+  font-size: 12px;
+}
+.village-repos {
+  margin-top: 10px;
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+}

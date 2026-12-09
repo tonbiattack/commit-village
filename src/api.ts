@@ -38,6 +38,19 @@ export const upgradeFacility = (id: string) => invoke<VillageState>('upgrade_fac
 
 export const prestige = () => invoke<VillageState>('prestige');
 
+export const createVillage = (name: string) => invoke<VillageState>('create_village', { name });
+
+export const renameVillage = (id: number, name: string) =>
+  invoke<VillageState>('rename_village', { id, name });
+
+export const deleteVillage = (id: number) => invoke<VillageState>('delete_village', { id });
+
+export const setActiveVillage = (id: number) =>
+  invoke<VillageState>('set_active_village', { id });
+
+export const setVillageRepositories = (id: number, repositoryIds: number[]) =>
+  invoke<VillageState>('set_village_repositories', { id, repositoryIds });
+
 export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
 export const setScenery = (timeOfDay: string, season: string, weather: string) =>
@@ -121,6 +134,11 @@ export const api = {
   buyDecoration,
   prestige,
   upgradeFacility,
+  createVillage,
+  renameVillage,
+  deleteVillage,
+  setActiveVillage,
+  setVillageRepositories,
   publicSettings,
   activeAccount,
   showWindow,
