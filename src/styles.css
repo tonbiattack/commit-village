@@ -906,3 +906,18 @@ label.toggle input:checked::after {
 .hover-tip[hidden] {
   display: none;
 }
+
+.repo-list { display: flex; flex-direction: column; gap: 6px; }
+.repo-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; padding: 7px 9px; border-radius: 9px; text-align: left;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04);
+  color: var(--ink); cursor: pointer; font: inherit;
+}
+.repo-row:hover { background: rgba(255, 255, 255, 0.09); }
+.repo-main { display: flex; flex-direction: column; min-width: 0; }
+.repo-main strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-main .muted { font-size: 10px; }
+.repo-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.level-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 207, 131, 0.18); color: #ffd9a3; }
+.repo-row .progress { width: 92px; margin: 0; }

@@ -18,6 +18,8 @@ export interface PanelHooks {
   toast(message: string, kind?: "ok" | "error"): void;
   /** Called after data-changing actions so the strip and renderer refresh. */
   refresh(): Promise<void>;
+  /** Moves the village view to the house of the given repository. */
+  onFocusRepository?(repositoryId: number): void;
 }
 
 type Child = Node | string | null | undefined;
@@ -156,6 +158,32 @@ export class Panel {
     this.body.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
   }
 
+  private repoRow(building: Building): HTMLButtonElement {
+    const progress = levelProgress(building.level, building.rewardedCommits);
+    const row = h(
+      "button",
+      { type: "button", class: "repo-row" },
+      h(
+        "span",
+        { class: "repo-main" },
+        h("strong", {}, building.name),
+        h(
+          "span",
+          { class: "muted" },
+          `${languageLabel(building.language)} · ${relativeTime(building.lastActivityAt)}`,
+        ),
+      ),
+      h(
+        "span",
+        { class: "repo-side" },
+        h("span", { class: "level-badge" }, `lv.${building.level}`),
+        h("span", { class: "progress" }, h("span", { style: `width:${progress}%` })),
+      ),
+    );
+    row.addEventListener("click", () => this.hooks.onFocusRepository?.(building.repositoryId));
+    return row;
+  }
+
   // ---------------------------------------------------------------- settings
 
   private renderSettings(state: VillageState, setup: SetupStatus | null): HTMLElement {
@@ -174,6 +202,22 @@ export class Panel {
             "コミット、マージされたPR、完了したIssue、リリースが村の建物とゴールドになります。データはこのPCの中だけに保存され、外部への送信はありません。",
           ),
           h("p", { class: "muted" }, "まずは Fine-grained PAT（Contents / Pull requests / Issues = Read）を登録してください。Classic PAT も使えますが、読み取り専用にはできません。"),
+        ),
+      );
+    }
+
+    // Repositories ---------------------------------------------------------
+    if (state.buildings.length > 0) {
+      const repos = [...state.buildings].sort(
+        (a, b) => b.level - a.level || b.rewardedCommits - a.rewardedCommits,
+      );
+      sections.push(
+        h(
+          "section",
+          { class: "card" },
+          h("h3", {}, "リポジトリ"),
+          h("p", { class: "field-hint" }, "クリックすると村の該当する家に移動します。"),
+          h("div", { class: "repo-list" }, ...repos.map((building) => this.repoRow(building))),
         ),
       );
     }
@@ -844,3 +888,4 @@ export class Panel {
     );
   }
 }
+

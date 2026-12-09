@@ -802,6 +802,25 @@ export class VillageRenderer {
 
   private lastPointer = { x: 0, y: 0 };
 
+
+  /** Scrolls to a repository's house and plays a locator pulse. */
+  focus(repositoryId: number): void {
+    const house = this.houses.find((entry) => entry.building.repositoryId === repositoryId);
+    if (!house) return;
+    this.setScroll(house.x - this.sceneWidth / 2 + house.width / 2);
+    const ring = new Graphics();
+    ring.x = house.x;
+    ring.y = house.node.y - house.width * 0.2;
+    this.fxLayer.addChild(ring);
+    this.addActor(ring, 1.8, (age) => {
+      ring.clear();
+      const t = (age % 0.9) / 0.9;
+      ring
+        .circle(0, 0, 18 + t * 46)
+        .stroke({ width: 2, color: 0xffe4a3, alpha: 0.85 * (1 - t) });
+    });
+  }
+
   private setScroll(value: number): void {
     this.scrollX = Math.max(0, Math.min(value, this.maxScroll));
     this.stageRoot.x = -this.scrollX;
@@ -813,6 +832,7 @@ export class VillageRenderer {
     this.stageRoot.x = -this.scrollX;
   }
 }
+
 
 
 
