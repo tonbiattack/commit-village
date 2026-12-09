@@ -78,6 +78,18 @@ export interface SyncView {
   availableRepositories: number;
 }
 
+/** One recorded commit / merge / closed issue / release from the last day. */
+export interface ActivityEvent {
+  key: string;
+  kind: string;
+  repositoryId: number;
+  repository: string;
+  number: number | null;
+  title: string | null;
+  occurredAt: number;
+  gold: number;
+}
+
 export interface PublicSettings {
   syncIntervalMinutes: number;
   includeBranches: boolean;
@@ -126,6 +138,7 @@ export interface VillageState {
   catalog: Decoration[];
   achievements: Achievement[];
   auth: TokenReport | null;
+  recentEvents: ActivityEvent[];
   generatedAt: number;
 }
 

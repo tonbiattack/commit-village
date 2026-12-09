@@ -163,6 +163,9 @@ pub struct VillageState {
     pub achievements: Vec<AchievementView>,
     /// Last known token permission report for the active account.
     pub auth: Option<TokenReportView>,
+    /// Activity from the last 24 hours, newest first. The UI plays a short
+    /// animation only for events it has not seen before.
+    pub recent_events: Vec<EventView>,
     pub generated_at: i64,
 }
 
@@ -170,6 +173,70 @@ pub struct VillageState {
 pub struct RuntimeSync {
     pub running: bool,
     pub rate: Option<RateLimit>,
+}
+
+/// A recently recorded activity event, used by the village to play one short
+/// animation per new commit / merge / closed issue / release.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventView {
+    pub key: String,
+    pub kind: String,
+    pub repository_id: i64,
+    pub repository: String,
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub occurred_at: i64,
+    pub gold: i64,
+}
+
+/// At most this many events are shipped to the frontend; the UI only plays a
+/// handful, but a slightly longer list lets it tell "new" from "already seen"
+/// without a round trip.
+const RECENT_EVENT_LIMIT: i64 = 20;
+/// Events older than this are history, not something to animate.
+const RECENT_EVENT_MAX_AGE: i64 = 24 * 60 * 60;
+
+fn recent_events(
+    conn: &Connection,
+    account_id: &str,
+    now: i64,
+    mask_private: bool,
+) -> AppResult<Vec<EventView>> {
+    let since = now - RECENT_EVENT_MAX_AGE;
+    let mut stmt = conn.prepare(
+        "SELECT e.event_key, e.kind, e.repository_id, r.full_name, r.private,
+                e.number, e.title, e.occurred_at, e.gold
+         FROM activity_events e
+         JOIN repositories r ON r.id = e.repository_id
+         WHERE r.account_id = ?1 AND r.selected = 1 AND e.occurred_at >= ?2
+         ORDER BY e.occurred_at DESC, e.event_key DESC
+         LIMIT ?3",
+    )?;
+    let rows = stmt.query_map(params![account_id, since, RECENT_EVENT_LIMIT], |row| {
+        let private: i64 = row.get(4)?;
+        let masked = private == 1 && mask_private;
+        let full_name: String = row.get(3)?;
+        Ok(EventView {
+            key: row.get(0)?,
+            kind: row.get(1)?,
+            repository_id: row.get(2)?,
+            repository: if masked {
+                "非公開リポジトリ".into()
+            } else {
+                full_name
+            },
+            number: row.get(5)?,
+            title: if masked { None } else { row.get(6)? },
+            occurred_at: row.get(7)?,
+            gold: row.get(8)?,
+        })
+    })?;
+    let mut events = Vec::new();
+    for row in rows {
+        events.push(row?);
+    }
+    Ok(events)
 }
 
 pub fn public_settings(settings: &Settings) -> PublicSettings {
@@ -377,6 +444,7 @@ pub fn build_state(
             .as_ref()
             .is_some_and(|account| account.login == report.login)
     });
+    let recent_events = recent_events(conn, account_id, now, mask_private)?;
 
     Ok(VillageState {
         account,
@@ -418,6 +486,7 @@ pub fn build_state(
         catalog,
         achievements,
         auth,
+        recent_events,
         generated_at: now,
     })
 }
@@ -456,6 +525,7 @@ pub fn empty_state(
         decorations: Vec::new(),
         achievements: Vec::new(),
         auth: None,
+        recent_events: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {
@@ -539,4 +609,75 @@ fn stats_for(conn: &Connection, account_id: &str, day_start: i64) -> AppResult<S
             |row| row.get(0),
         )?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn seed(conn: &Connection) -> AppResult<()> {
+        conn.execute(
+            "INSERT INTO accounts (id, login, name, avatar_url, created_at)
+             VALUES ('a', 'alice', 'Alice', NULL, 0)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO repositories
+                (id, account_id, owner, name, full_name, language, private,
+                 default_branch, html_url, pushed_at, selected, available, added_at)
+             VALUES
+                (1, 'a', 'alice', 'secret', 'alice/secret', 'Rust', 1, 'main', NULL, 0, 1, 1, 0),
+                (2, 'a', 'alice', 'public', 'alice/public', 'TypeScript', 0, 'main', NULL, 0, 1, 1, 0),
+                (3, 'a', 'alice', 'unselected', 'alice/unselected', 'Go', 0, 'main', NULL, 0, 0, 1, 0)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    fn add_event(
+        conn: &Connection,
+        key: &str,
+        repository_id: i64,
+        kind: &str,
+        at: i64,
+    ) -> AppResult<()> {
+        conn.execute(
+            "INSERT INTO activity_events (event_key, repository_id, kind, occurred_at, gold)
+             VALUES (?1, ?2, ?3, ?4, 10)",
+            params![key, repository_id, kind, at],
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn recent_events_are_newest_first_and_skip_old_or_unselected() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        let now = 1_800_000_000;
+        add_event(&conn, "old", 2, "commit", now - 25 * 60 * 60)?;
+        add_event(&conn, "second", 2, "pr_merge", now - 60)?;
+        add_event(&conn, "newest", 1, "commit", now)?;
+        add_event(&conn, "other-account", 3, "commit", now)?;
+
+        let events = recent_events(&conn, "a", now, false)?;
+        let keys: Vec<_> = events.iter().map(|event| event.key.as_str()).collect();
+        assert_eq!(keys, vec!["newest", "second"]);
+        assert_eq!(events[0].repository, "alice/secret");
+        Ok(())
+    }
+
+    #[test]
+    fn recent_events_hide_private_repositories_when_masked() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        let now = 1_800_000_000;
+        add_event(&conn, "private-commit", 1, "commit", now)?;
+
+        let events = recent_events(&conn, "a", now, true)?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].repository, "非公開リポジトリ");
+        assert!(events[0].title.is_none());
+        Ok(())
+    }
 }

@@ -1,6 +1,7 @@
 import "./styles.css";
 
 import * as api from "./api";
+import { pickNewActivity } from "./activity";
 import { formatGold, formatRate, relativeTime } from "./format";
 import { Panel } from "./panels";
 import { Sfx } from "./sound";
@@ -31,6 +32,7 @@ let toastTimer = 0;
 let currentHover: Building | null = null;
 let previousLevels = new Map<number, number>();
 let knownAchievements = new Set<string>();
+let seenActivity: Set<string> | null = null;
 let firstState = true;
 const sfx = new Sfx();
 
@@ -92,6 +94,21 @@ function celebrateChanges(next: VillageState): void {
   }
 }
 
+/**
+ * Animates activity that arrived since the previous state. The first state
+ * only records a baseline, and old or excessive events are skipped, so a
+ * first sync or a long absence never floods the village with effects.
+ */
+function playActivityEvents(next: VillageState): void {
+  const picked = pickNewActivity(next.recentEvents ?? [], seenActivity, next.generatedAt);
+  seenActivity = picked.seen;
+  if (!rendererReady) return;
+  for (const event of picked.fresh) renderer.playActivity(event);
+  if (picked.fresh.some((event) => event.kind === "release" || event.kind === "pr_merge")) {
+    sfx.play("unlock");
+  }
+}
+
 function updateHud(next: VillageState): void {
   state = next;
   sfx.setEnabled(next.settings.sound);
@@ -123,6 +140,7 @@ function updateHud(next: VillageState): void {
   }
 
   celebrateChanges(next);
+  playActivityEvents(next);
 
   if (!next.sync.running) {
     if (next.sync.lastError) {
