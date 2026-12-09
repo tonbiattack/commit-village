@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -132,6 +132,15 @@ CREATE TABLE IF NOT EXISTS building_kinds (
     kind            TEXT NOT NULL
 );
 "#;
+
+/// v4 remembers which new repositories the user has already been told about,
+/// so the "+N new repositories" hint does not nag on every sync.
+pub const SCHEMA_V4: &str = r#"
+CREATE TABLE IF NOT EXISTS repo_notices (
+    repository_id   INTEGER PRIMARY KEY,
+    notified_at     INTEGER NOT NULL
+);
+"#;
 /// Default settings. Rewards and timings are deliberately data, not constants,
 /// so they can be tuned without a schema migration.
 pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
@@ -188,6 +197,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 3 {
         conn.execute_batch(SCHEMA_V3)?;
+    }
+    if version < 4 {
+        conn.execute_batch(SCHEMA_V4)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

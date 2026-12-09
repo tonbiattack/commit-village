@@ -209,6 +209,75 @@ export class Panel {
       );
     }
 
+    // New repositories -----------------------------------------------------
+    if (state.newRepositories.length > 0) {
+      const adopt = (ids: number[], message: string) => {
+        void this.run(async () => {
+          await api.adoptNewRepositories(ids);
+          this.hooks.toast(message);
+          await this.hooks.refresh();
+          await this.reload();
+          this.render();
+        });
+      };
+      const rows = state.newRepositories.map((repo) =>
+        h(
+          "div",
+          { class: "new-repo-row" },
+          h(
+            "div",
+            { class: "new-repo-main" },
+            h("span", { class: "new-repo-name" }, repo.fullName),
+            h(
+              "span",
+              { class: "new-repo-meta" },
+              [
+                repo.private ? "非公開" : "公開",
+                repo.language ? languageLabel(repo.language) : null,
+                repo.pushedAt ? `更新 ${relativeTime(repo.pushedAt)}` : null,
+              ]
+                .filter(Boolean)
+                .join(" ・ "),
+            ),
+          ),
+          button("追加", () => adopt([repo.id], `${repo.name} を追加しました`), "button small"),
+        ),
+      );
+      sections.push(
+        h(
+          "section",
+          { class: "card new-repos-card" },
+          h("h3", {}, "新しいリポジトリ"),
+          h(
+            "p",
+            { class: "field-hint" },
+            "同期で見つかった、まだ追跡していないリポジトリです。追加すると村に家が建ちます。",
+          ),
+          h("div", { class: "new-repo-list" }, ...rows),
+          h(
+            "div",
+            { class: "new-repo-actions" },
+            button(
+              "すべて追加",
+              () => adopt(state.newRepositories.map((repo) => repo.id), `${state.newRepositories.length} 件を追加しました`),
+              "button gold small",
+            ),
+            button(
+              "通知を消す",
+              () => {
+                void this.run(async () => {
+                  await api.dismissNewRepositories();
+                  await this.reload();
+                  this.render();
+                });
+              },
+              "button quiet small",
+            ),
+          ),
+        ),
+      );
+    }
+
     // Repositories ---------------------------------------------------------
     if (state.buildings.length > 0) {
       const repos = [...state.buildings].sort(

@@ -217,6 +217,15 @@ pub fn seed(conn: &mut Connection, now: i64) -> AppResult<()> {
         )?;
     }
 
+    // One repository the user has not added yet: the strip shows "+1" in demo.
+    tx.execute(
+        "INSERT INTO repositories
+            (id, account_id, owner, name, full_name, language, private, default_branch,
+             html_url, pushed_at, selected, available, added_at)
+         VALUES (99, 'demo', 'demo', 'fresh-start', 'demo/fresh-start', 'Zig', 0, 'main', NULL, ?1, 0, 1, ?2)",
+        params![now - 5_400, now],
+    )?;
+
     tx.commit()?;
 
     // A small, pre-owned decoration set lets the panel show both states.
@@ -344,6 +353,7 @@ mod tests {
         assert!(state.catalog.iter().any(|item| item.owned));
         assert!(state.totals.commits_seen > state.totals.commits_rewarded);
         assert!(state.buildings.iter().any(|b| b.level >= 3));
+        assert_eq!(state.new_repositories.len(), 1, "new repos: {}", state.new_repositories.len());
     }
 
     #[test]
