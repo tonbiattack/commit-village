@@ -108,6 +108,9 @@ export interface PublicSettings {
   sound: boolean;
   windowHeight: number;
   balancePreset: string;
+  timeOfDay: string;
+  season: string;
+  weather: string;
 }
 
 export interface Decoration {

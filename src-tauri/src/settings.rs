@@ -51,6 +51,9 @@ impl Settings {
         "window_x",
         "window_y",
         "balance_preset",
+        "time_of_day",
+        "season",
+        "weather",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not
@@ -67,6 +70,18 @@ impl Settings {
             "window_height" => clamp_int(value, 160, 760)?.to_string(),
             "balance_preset" => match value {
                 "standard" | "heavy" => value.to_string(),
+                _ => return Ok(false),
+            },
+            "time_of_day" => match value {
+                "auto" | "morning" | "day" | "evening" | "night" => value.to_string(),
+                _ => return Ok(false),
+            },
+            "season" => match value {
+                "auto" | "spring" | "summer" | "autumn" | "winter" => value.to_string(),
+                _ => return Ok(false),
+            },
+            "weather" => match value {
+                "auto" | "clear" | "rain" | "snow" => value.to_string(),
                 _ => return Ok(false),
             },
             "window_x" | "window_y" => match value.parse::<i32>() {

@@ -594,6 +594,86 @@ export class Panel {
     );
     sections.push(balanceCard);
 
+    // Scenery --------------------------------------------------------------
+    const sceneryCard = h("section", { class: "card" }, h("h3", {}, "景観"));
+    const pickScenery = (patch: { timeOfDay?: string; season?: string; weather?: string }) => {
+      void this.run(async () => {
+        const settings = this.state?.settings;
+        if (!settings) return;
+        const next = await api.setScenery(
+          patch.timeOfDay ?? settings.timeOfDay,
+          patch.season ?? settings.season,
+          patch.weather ?? settings.weather,
+        );
+        this.state = next;
+        this.hooks.toast("景観を変更しました");
+        await this.hooks.refresh();
+        await this.reload();
+      });
+    };
+    const sceneryChips = (
+      label: string,
+      current: string,
+      options: [string, string][],
+      onPick: (id: string) => void,
+    ) => {
+      const field = h("div", { class: "scenery-field" }, h("span", { class: "scenery-label" }, label));
+      const group = h("div", { class: "preset-row" });
+      for (const [id, text] of options) {
+        const active = current === id;
+        group.append(button(text, () => onPick(id), active ? "preset active" : "preset"));
+      }
+      field.append(group);
+      return field;
+    };
+    sceneryCard.append(
+      h(
+        "div",
+        { class: "scenery-row" },
+        sceneryChips(
+          "時間帯",
+          state.settings.timeOfDay,
+          [
+            ["auto", "自動"],
+            ["morning", "朝"],
+            ["day", "昼"],
+            ["evening", "夕"],
+            ["night", "夜"],
+          ],
+          (id) => pickScenery({ timeOfDay: id }),
+        ),
+        sceneryChips(
+          "季節",
+          state.settings.season,
+          [
+            ["auto", "自動"],
+            ["spring", "春"],
+            ["summer", "夏"],
+            ["autumn", "秋"],
+            ["winter", "冬"],
+          ],
+          (id) => pickScenery({ season: id }),
+        ),
+        sceneryChips(
+          "天候",
+          state.settings.weather,
+          [
+            ["auto", "自動"],
+            ["clear", "晴れ"],
+            ["rain", "雨"],
+            ["snow", "雪"],
+          ],
+          (id) => pickScenery({ weather: id }),
+        ),
+      ),
+      h(
+        "p",
+        { class: "field-hint" },
+        "「自動」は端末の時刻・季節に合わせます。固定すると再起動後もその景観のままです。天候の雨・雪は低負荷モードでは止まります。",
+      ),
+    );
+    sections.push(sceneryCard);
+
     // Agents ---------------------------------------------------------------
     const agentsCard = h("section", { class: "card" }, h("h3", {}, "AIエージェント"));
     agentsCard.append(

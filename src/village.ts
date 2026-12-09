@@ -2,7 +2,8 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Text } from 'pixi.js';
 
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
-import { seasonOf, seasonalTint, type SeasonalTint } from './season';
+import { resolvePhase, resolveSeason, resolveWeather, type SceneryWeather } from './scenery';
+import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season';
 import { stageFor } from './stage';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
@@ -122,7 +123,11 @@ export class VillageRenderer {
   private fxLayer = new Container();
   private sparks: Spark[] = [];
   private tint: SeasonalTint = seasonalTint(seasonOf(new Date().getMonth() + 1));
+  private phase: DayPhase = dayPhase(new Date().getHours());
+  private season: Season = seasonOf(new Date().getMonth() + 1);
+  private weather: SceneryWeather = 'clear';
   private snowTimer = 0;
+  private rainTimer = 0;
   private actors: Actor[] = [];
   private sceneWidth = 0;
   private sceneHeight = 0;
@@ -192,6 +197,7 @@ export class VillageRenderer {
   }
 
   update(state: VillageState): void {
+    this.setScenery(state.settings);
     this.state = state;
     this.animations = state.settings.animations;
     this.lowPower = state.settings.lowPower;
@@ -353,6 +359,24 @@ export class VillageRenderer {
     });
   }
 
+  private spawnRainDrop(): void {
+    const length = 7 + Math.random() * 5;
+    const node = new Graphics();
+    node.moveTo(0, 0).lineTo(-1.8, length).stroke({ color: 0xa9c6dd, width: 1, alpha: 0.45 });
+    node.x = Math.random() * (this.sceneWidth + 40);
+    node.y = -6;
+    this.fxLayer.addChild(node);
+    this.sparks.push({
+      node,
+      vx: -22,
+      vy: 260 + Math.random() * 80,
+      life: 0,
+      maxLife: 2.4,
+      spin: 0,
+      gravity: 0,
+    });
+  }
+
   private spawnDust(x: number, y: number): void {
     for (let i = 0; i < 4; i += 1) {
       const node = new Graphics().circle(0, 0, 1.2 + Math.random()).fill(0xd8c8a8);
@@ -388,6 +412,20 @@ export class VillageRenderer {
         spin: (Math.random() - 0.5) * 6,
       });
     }
+  }
+
+  /** Applies the user's scenery overrides; "auto" keeps the local clock. */
+  setScenery(settings: { timeOfDay: string; season: string; weather: string }): void {
+    const now = new Date();
+    const phase = resolvePhase(now, settings.timeOfDay);
+    const season = resolveSeason(now, settings.season);
+    const weather = resolveWeather(season, settings.weather);
+    if (phase === this.phase && season === this.season && weather === this.weather) return;
+    this.phase = phase;
+    this.season = season;
+    this.weather = weather;
+    this.tint = seasonalTint(season);
+    if (this.app) this.layout();
   }
 
   resize(): void {
@@ -434,7 +472,7 @@ export class VillageRenderer {
     this.villagers = [];
     this.agents = [];
     this.agentsSignature = '';
-    this.tint = seasonalTint(seasonOf(new Date().getMonth() + 1));
+    this.tint = seasonalTint(this.season);
     this.drawSky(width, height);
     this.drawGround(width, height);
     this.drawLandmarks(width, height);
@@ -446,8 +484,7 @@ export class VillageRenderer {
   }
 
   private drawSky(width: number, height: number): void {
-    const phase = dayPhase(new Date().getHours());
-    const palette = PALETTES[phase];
+    const palette = PALETTES[this.phase];
     this.sky.clear();
     const horizon = Math.round(height * 0.62);
     for (let i = 0; i < SKY_BANDS; i += 1) {
@@ -463,7 +500,7 @@ export class VillageRenderer {
         [0.64, 0.26], [0.72, 0.07], [0.9, 0.3], [0.12, 0.32], [0.5, 0.3],
       ];
       for (const [sx, sy] of stars) {
-        this.sky.circle(sx * width, sy * height, 1.2).fill(0xf7f3e0, phase === 'night' ? 0.85 : 0.35);
+        this.sky.circle(sx * width, sy * height, 1.2).fill(0xf7f3e0, this.phase === 'night' ? 0.85 : 0.35);
       }
     } else {
       this.sky.circle(width * 0.64, height * 0.16, 21).fill(0xfff3c4, 0.95);
@@ -515,7 +552,7 @@ export class VillageRenderer {
     });
   }
 
-  private drawGround(width: number, height: number): void {    const palette = PALETTES[dayPhase(new Date().getHours())];
+  private drawGround(width: number, height: number): void {    const palette = PALETTES[this.phase];
     const horizon = Math.round(height * 0.62);
     const ground = this.groundLayer;
     this.clearLayer(ground);
@@ -531,7 +568,7 @@ export class VillageRenderer {
 
   private drawDecorations(width: number, height: number): void {
     const owned = new Set(this.state?.decorations ?? []);
-    const palette = PALETTES[dayPhase(new Date().getHours())];
+    const palette = PALETTES[this.phase];
     const horizon = Math.round(height * 0.62);
     const layer = this.decoLayer;
     const g = new Graphics();
@@ -718,7 +755,7 @@ export class VillageRenderer {
   }
 
   private drawHouse(building: Building, width: number, _baseY: number): Container {
-    const palette = PALETTES[dayPhase(new Date().getHours())];
+    const palette = PALETTES[this.phase];
     const lang = LANGUAGES[languageKey(building.language)] ?? LANGUAGES.other;
     const height = 46 + Math.min(building.level, 10) * 4.6;
     const node = new Container();
@@ -849,10 +886,10 @@ export class VillageRenderer {
   }
 
   private drawOverlay(width: number, height: number): void {
-    const palette = PALETTES[dayPhase(new Date().getHours())];
+    const palette = PALETTES[this.phase];
     this.overlay.clear();
     if (palette.lit) {
-      this.overlay.rect(0, 0, width, height).fill(0x0a1430, dayPhase(new Date().getHours()) === 'night' ? 0.22 : 0.1);
+      this.overlay.rect(0, 0, width, height).fill(0x0a1430, this.phase === 'night' ? 0.22 : 0.1);
     } else {
       this.overlay.rect(0, 0, width, height).fill(0xffe8b0, 0.02);
     }
@@ -861,11 +898,18 @@ export class VillageRenderer {
   private tick(deltaMs: number): void {
     if (!this.state) return;
     this.elapsed += deltaMs / 1000;
-    if (this.tint.snow && this.animations) {
+    if (this.animations && this.weather === 'snow') {
       this.snowTimer += deltaMs / 1000;
       if (this.snowTimer > 0.3) {
         this.snowTimer = 0;
         this.spawnSnowflake();
+      }
+    }
+    if (this.animations && this.weather === 'rain') {
+      this.rainTimer += deltaMs / 1000;
+      if (this.rainTimer > 0.05) {
+        this.rainTimer = 0;
+        this.spawnRainDrop();
       }
     }
     if (this.animations) {

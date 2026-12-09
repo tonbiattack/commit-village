@@ -78,6 +78,7 @@ pub fn run() {
             commands::set_demo_mode,
             commands::buy_decoration,
             commands::set_balance_preset,
+            commands::set_scenery,
             commands::set_building_kind,
             commands::dismiss_new_repositories,
             commands::adopt_new_repositories,

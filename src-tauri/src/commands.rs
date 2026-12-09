@@ -763,10 +763,8 @@ pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> 
             }
             _ => {
                 let text = json_scalar(value)?;
-                let applied = {
-                    let conn = lock(&state.db);
-                    Settings::apply(&conn, key, &text)?
-                };
+                let applied =
+                    with_settings_connection(&state, |conn| Settings::apply(conn, key, &text))?;
                 if !applied {
                     return Err(AppError::msg(format!("変更できない設定です: {key}")));
                 }
@@ -865,6 +863,64 @@ pub fn set_balance_preset(app: AppHandle, preset: String) -> AppResult<VillageSt
     }
     notify(&app);
     collect_state_inner(&state)
+}
+
+/// Runs a settings write against the active database: the in-memory demo
+/// connection in demo mode, otherwise the on-disk connection.
+fn with_settings_connection<T>(
+    state: &AppState,
+    write: impl FnOnce(&Connection) -> AppResult<T>,
+) -> AppResult<T> {
+    let demo_mode = {
+        let conn = lock(&state.db);
+        is_demo(&conn)?
+    };
+    if demo_mode {
+        ensure_demo_connection(state)?;
+        let guard = lock(&state.demo);
+        let conn = guard.as_ref().expect("demo connection");
+        write(conn)
+    } else {
+        let conn = lock(&state.db);
+        write(&conn)
+    }
+}
+
+/// Stores the scenery overrides. "auto" follows the local clock; a fixed
+/// value keeps the village there until the user changes it again.
+#[tauri::command]
+pub fn set_scenery(
+    app: AppHandle,
+    time_of_day: String,
+    season: String,
+    weather: String,
+) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_settings_connection(&state, |conn| {
+        apply_scenery(conn, &time_of_day, &season, &weather)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+fn apply_scenery(
+    conn: &Connection,
+    time_of_day: &str,
+    season: &str,
+    weather: &str,
+) -> AppResult<()> {
+    for (key, value) in [
+        ("time_of_day", time_of_day),
+        ("season", season),
+        ("weather", weather),
+    ] {
+        if !Settings::apply(conn, key, value)? {
+            return Err(AppError::msg(
+                "景観の設定が不正です（時間帯・季節・天候を選び直してください）",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn apply_balance_preset(conn: &Connection, preset: &str) -> AppResult<()> {
@@ -1324,6 +1380,20 @@ mod history_tests {
         let rows = views::growth_history(&conn, "octo", 30).expect("history");
         assert_eq!(rows.len(), 2);
         assert!(rows[0].captured_at <= rows[1].captured_at);
+    }
+
+    #[test]
+    fn scenery_settings_are_validated_and_saved() {
+        let conn = db::open_memory().expect("memory db");
+        apply_scenery(&conn, "night", "winter", "snow").expect("valid scenery");
+        let settings = Settings::load(&conn).expect("settings");
+        assert_eq!(settings.raw("time_of_day"), "night");
+        assert_eq!(settings.raw("season"), "winter");
+        assert_eq!(settings.raw("weather"), "snow");
+        assert!(apply_scenery(&conn, "noon", "winter", "snow").is_err());
+        assert!(apply_scenery(&conn, "auto", "monsoon", "snow").is_err());
+        assert!(apply_scenery(&conn, "auto", "auto", "typhoon").is_err());
+        apply_scenery(&conn, "auto", "auto", "auto").expect("reset");
     }
 
     #[test]
