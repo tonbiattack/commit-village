@@ -2,7 +2,7 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Text } from 'pixi.js';
 
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
-import type { Building, VillageState } from './types';
+import type { ActivityEvent, Building, VillageState } from './types';
 
 interface Villager {
   node: Container;
@@ -32,6 +32,13 @@ interface Spark {
   life: number;
   maxLife: number;
   spin: number;
+}
+
+interface Actor {
+  node: Container;
+  age: number;
+  duration: number;
+  update: (age: number) => void;
 }
 
 type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
@@ -100,6 +107,7 @@ export class VillageRenderer {
   private sky = new Graphics();
   private fxLayer = new Container();
   private sparks: Spark[] = [];
+  private actors: Actor[] = [];
   private sceneWidth = 0;
   private sceneHeight = 0;
   private state: VillageState | null = null;
@@ -139,7 +147,7 @@ export class VillageRenderer {
     });
     this.app = app;
     app.stage.addChild(this.sky, this.stageRoot);
-    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.fxLayer, this.villagerLayer, this.overlay);
+    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.villagerLayer, this.fxLayer, this.overlay);
     app.ticker.add((ticker) => this.tick(ticker.deltaMS));
     app.ticker.maxFPS = 30;
 
@@ -192,6 +200,154 @@ export class VillageRenderer {
     }
   }
 
+  /** Plays one short animation for a freshly synced activity event. */
+  playActivity(event: ActivityEvent): void {
+    if (!this.app || !this.animations) return;
+    const house = this.houses.find((entry) => entry.building.repositoryId === event.repositoryId);
+    if (!house) return;
+    if (this.actors.length >= 3) return;
+    switch (event.kind) {
+      case 'commit':
+        this.showWorker(house);
+        break;
+      case 'pr_merge':
+        this.showRibbon(house);
+        this.celebrate(event.repositoryId, true);
+        break;
+      case 'issue_closed':
+        this.showCheck(house);
+        break;
+      case 'release':
+        this.showRelease(house);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private addActor(node: Container, duration: number, update: Actor['update']): void {
+    this.fxLayer.addChild(node);
+    this.actors.push({ node, age: 0, duration, update });
+  }
+
+  private showWorker(house: HouseEntry): void {
+    const node = new Container();
+    const tool = new Graphics().rect(0, 0, 2.2, 9).fill(0x8a6a4a);
+    tool.position.set(3.5, -9);
+    const body = new Graphics().roundRect(-4.5, -10, 9, 12, 3).fill(0xc25a3a);
+    const head = new Graphics().circle(0, -14, 4.2).fill(0xf2c9a0);
+    const hat = new Graphics().rect(-5.6, -19.8, 11.2, 3.2).fill(0xffd166);
+    const legs = new Graphics()
+      .rect(-3, 2, 2.4, 5)
+      .fill(0x1d3550)
+      .rect(0.6, 2, 2.4, 5)
+      .fill(0x1d3550);
+    node.addChild(legs, body, head, hat, tool);
+    node.scale.set(1.25);
+    const baseY = house.node.y + 3;
+    node.y = baseY;
+    const startX = house.x - house.width * 0.5 - 34;
+    const stopX = house.x - house.width * 0.22 - 6;
+    node.x = startX;
+    node.alpha = 0;
+    let swingIndex = 0;
+    this.addActor(node, 2.6, (age) => {
+      const walk = Math.min(1, age / 0.9);
+      node.x = startX + (stopX - startX) * walk;
+      node.alpha = Math.min(1, age / 0.18);
+      if (age < 0.9) {
+        node.y = baseY + Math.sin(age * 18) * 0.8;
+        return;
+      }
+      node.y = baseY;
+      tool.rotation = age < 2.15 ? Math.sin((age - 0.9) * 14) * 0.8 : 0;
+      const step = Math.floor((age - 0.9) / 0.4);
+      if (step > swingIndex && age < 2.1) {
+        swingIndex = step;
+        this.spawnDust(stopX + 6, house.node.y - 8);
+      }
+      if (age > 2.2) node.alpha = Math.max(0, 1 - (age - 2.2) / 0.4);
+    });
+  }
+
+  private showRibbon(house: HouseEntry): void {
+    const node = new Container();
+    const banner = new Graphics().rect(-14, -4, 28, 7).fill(0xf5c451);
+    const left = new Graphics().rect(-16, -14, 2, 14).fill(0x8a6a4a);
+    const right = new Graphics().rect(14, -14, 2, 14).fill(0x8a6a4a);
+    node.addChild(left, right, banner);
+    node.x = house.x;
+    const baseY = house.node.y - house.width * 0.55 - 12;
+    node.y = baseY;
+    this.addActor(node, 1.4, (age) => {
+      banner.scale.x = Math.min(1, age / 0.35);
+      node.alpha = age > 1.05 ? Math.max(0, 1 - (age - 1.05) / 0.35) : 1;
+      node.y = baseY + Math.sin(age * 8) * 0.4;
+    });
+  }
+
+  private showCheck(house: HouseEntry): void {
+    const node = new Container();
+    const ring = new Graphics().circle(0, 0, 9).fill({ color: 0x58c98a, alpha: 0.25 });
+    const check = new Graphics()
+      .moveTo(-4, 0)
+      .lineTo(-1, 3.5)
+      .lineTo(4.5, -4)
+      .stroke({ width: 2.4, color: 0x9ff0bf, cap: 'round', join: 'round' });
+    node.addChild(ring, check);
+    node.x = house.x;
+    const baseY = house.node.y - house.width * 0.55 - 14;
+    node.y = baseY;
+    this.addActor(node, 1.5, (age) => {
+      node.y = baseY - Math.min(14, age * 16);
+      node.alpha = age > 0.9 ? Math.max(0, 1 - (age - 0.9) / 0.6) : 1;
+      ring.scale.set(1 + age * 0.6);
+    });
+  }
+
+  private showRelease(house: HouseEntry): void {
+    this.celebrate(house.building.repositoryId, true);
+    this.spawnBurst(house, [0xfff3c4, 0xffd66b, 0xff8fb1, 0x9fd8ff], 26);
+    this.spawnBurst(house, [0xffffff, 0xffd66b, 0xbff0d9], 18);
+  }
+
+  private spawnDust(x: number, y: number): void {
+    for (let i = 0; i < 4; i += 1) {
+      const node = new Graphics().circle(0, 0, 1.2 + Math.random()).fill(0xd8c8a8);
+      node.x = x + (Math.random() - 0.5) * 6;
+      node.y = y + (Math.random() - 0.5) * 4;
+      this.fxLayer.addChild(node);
+      this.sparks.push({
+        node,
+        vx: (Math.random() - 0.5) * 30,
+        vy: -20 - Math.random() * 20,
+        life: 0,
+        maxLife: 0.4 + Math.random() * 0.25,
+        spin: 0,
+      });
+    }
+  }
+
+  private spawnBurst(house: HouseEntry, palette: number[], count: number): void {
+    for (let i = 0; i < count; i += 1) {
+      const radius = 2 + Math.random() * 2.4;
+      const node = new Graphics().circle(0, 0, radius).fill(palette[i % palette.length]);
+      node.x = house.x + (Math.random() - 0.5) * house.width * 0.6;
+      node.y = house.node.y - house.width * 0.6 - 10 + (Math.random() - 0.5) * 20;
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+      const speed = 70 + Math.random() * 170;
+      this.fxLayer.addChild(node);
+      this.sparks.push({
+        node,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0,
+        maxLife: 0.8 + Math.random() * 0.6,
+        spin: (Math.random() - 0.5) * 6,
+      });
+    }
+  }
+
   resize(): void {
     if (!this.app) return;
     const width = this.container.clientWidth;
@@ -207,6 +363,8 @@ export class VillageRenderer {
     if (!this.app || !this.state) return;
     for (const spark of this.sparks) spark.node.destroy();
     this.sparks = [];
+    for (const actor of this.actors) actor.node.destroy({ children: true });
+    this.actors = [];
     this.clearLayer(this.buildingLayer);
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
@@ -550,6 +708,15 @@ export class VillageRenderer {
         spark.node.alpha = 1 - progress * progress;
         spark.node.scale.set(1 - progress * 0.5);
       }
+      for (let index = this.actors.length - 1; index >= 0; index -= 1) {
+        const actor = this.actors[index];
+        actor.age += deltaMs / 1000;
+        actor.update(actor.age);
+        if (actor.age >= actor.duration) {
+          actor.node.destroy({ children: true });
+          this.actors.splice(index, 1);
+        }
+      }
     }
     if (!this.animations) {
       this.app?.ticker.stop();
@@ -615,4 +782,7 @@ export class VillageRenderer {
     this.stageRoot.x = -this.scrollX;
   }
 }
+
+
+
 
