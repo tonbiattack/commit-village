@@ -9,6 +9,7 @@ import type {
   PublicSettings,
   RepoOption,
   SetupStatus,
+  Snapshot,
   SyncReport,
   TokenReport,
   VillageState,
@@ -43,6 +44,10 @@ export const dismissNewRepositories = () =>
   invoke<VillageState>('dismiss_new_repositories');
 export const adoptNewRepositories = (ids: number[]) =>
   invoke<VillageState>('adopt_new_repositories', { ids });
+export const growthHistory = (days?: number) =>
+  invoke<Snapshot[]>('growth_history', { days: days ?? null });
+export const saveVillageImage = (dataBase64: string) =>
+  invoke<string>('save_village_image', { dataBase64 });
 export const publicSettings = () => invoke<PublicSettings>('public_settings');
 export const activeAccount = () => invoke<Account | null>('active_account_view');
 export const showWindow = () => invoke<void>('show_window');
@@ -77,6 +82,8 @@ export const api = {
   setBuildingKind,
   dismissNewRepositories,
   adoptNewRepositories,
+  growthHistory,
+  saveVillageImage,
   clearToken,
   switchAccount,
   deleteLocalData,

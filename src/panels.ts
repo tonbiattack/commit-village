@@ -2,6 +2,7 @@ import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
 import { KIND_OPTIONS, kindLabel } from "./kinds";
 import { LANDMARKS } from "./landmarks";
+import { sparkline } from "./history";
 import type {
   Achievement,
   Building,
@@ -799,6 +800,45 @@ export class Panel {
     );
   }
 
+  private async loadHistory(wrap: HTMLElement): Promise<void> {
+    try {
+      const history = await api.growthHistory(120);
+      wrap.replaceChildren();
+      if (history.length < 2) {
+        wrap.append(h("p", { class: "muted" }, "2日分たまるとグラフが出ます。"));
+        return;
+      }
+      const width = 260;
+      const height = 56;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.setAttribute("class", "sparkline");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", "ゴールドとコミットの推移");
+      const line = (points: string, className: string) => {
+        const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+        polyline.setAttribute("points", points);
+        polyline.setAttribute("class", className);
+        svg.append(polyline);
+      };
+      line(sparkline(history.map((frame) => frame.gold), width, height), "spark-gold");
+      line(sparkline(history.map((frame) => frame.commitsRewarded), width, height), "spark-commits");
+      const first = history[0];
+      const last = history[history.length - 1];
+      wrap.append(
+        svg,
+        h(
+          "p",
+          { class: "muted" },
+          `${first.day} — ${last.day} · ${history.length}日分 · ${last.buildings}棟`,
+        ),
+      );
+    } catch (error) {
+      wrap.replaceChildren(h("p", { class: "muted" }, `履歴を読めません: ${api.errorMessage(error)}`));
+    }
+  }
+
+
   // ------------------------------------------------------------------ stats
 
   private renderStats(state: VillageState): HTMLElement {
@@ -869,6 +909,23 @@ export class Panel {
         h("p", { class: "muted" }, "村の営みが評価されるとゴールドがもらえます。"),
         h("div", { class: "achievements" }, ...state.achievements.map((item) => this.achievementRow(item))),
       ),
+        h(
+          "section",
+          { class: "card" },
+          h("h3", {}, "成長の記録"),
+          h("p", { class: "muted" }, "毎日1回、村の様子を記録しています。"),
+          (() => {
+            const wrap = h("div", { class: "history" }, h("p", { class: "muted" }, "読み込み中..."));
+            void this.loadHistory(wrap);
+            return wrap;
+          })(),
+          h(
+            "div",
+            { class: "row" },
+            button("タイムラプス再生", () => window.dispatchEvent(new CustomEvent("cv:timelapse"))),
+            button("画像を保存", () => window.dispatchEvent(new CustomEvent("cv:save-image"))),
+          ),
+        ),
       h(
         "section",
         { class: "card" },

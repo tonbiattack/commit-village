@@ -233,9 +233,68 @@ pub fn seed(conn: &mut Connection, now: i64) -> AppResult<()> {
         let _ = game::buy_decoration(conn, "demo", id, now);
     }
     game::tick_production(conn, "demo", now)?;
+    seed_history(conn, now)?;
     Ok(())
 }
 
+/// A short daily history so the growth chart and timelapse have something to show.
+fn seed_history(conn: &Connection, now: i64) -> AppResult<()> {
+    use chrono::{Local, TimeZone};
+
+    let (seen, rewarded, buildings) = conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM commits),
+                COALESCE(SUM(rewarded_commits), 0),
+                COUNT(*) FROM buildings",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        },
+    )?;
+    let gold: i64 = conn.query_row(
+        "SELECT COALESCE(gold, 0) FROM wallet WHERE account_id = 'demo'",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut stmt =
+        conn.prepare("SELECT repository_id, level FROM buildings ORDER BY repository_id")?;
+    let levels = stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    const FRAMES: i64 = 14;
+    for index in 0..FRAMES {
+        let ratio = (index + 1) as f64 / FRAMES as f64;
+        let stamp = now - (FRAMES - 1 - index) * 86_400;
+        let day = Local
+            .timestamp_opt(stamp, 0)
+            .single()
+            .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        let frame_levels: Vec<(i64, i64)> = levels
+            .iter()
+            .map(|(id, level)| (*id, ((*level as f64) * ratio).floor() as i64))
+            .collect();
+        conn.execute(
+            "INSERT OR REPLACE INTO snapshots
+                (account_id, day, captured_at, commits_seen, commits_rewarded, gold, buildings, levels)
+             VALUES ('demo', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                day,
+                stamp,
+                (seen as f64 * ratio).round() as i64,
+                (rewarded as f64 * ratio).round() as i64,
+                (gold as f64 * ratio).round() as i64,
+                ((buildings as f64) * ratio).round() as i64,
+                serde_json::to_string(&frame_levels).unwrap_or_else(|_| "[]".into())
+            ],
+        )?;
+    }
+    Ok(())
+}
 fn distribution(total: i64) -> Vec<i64> {
     let days = total.clamp(1, 365);
     let weight_sum: f64 = (0..days)
@@ -353,7 +412,16 @@ mod tests {
         assert!(state.catalog.iter().any(|item| item.owned));
         assert!(state.totals.commits_seen > state.totals.commits_rewarded);
         assert!(state.buildings.iter().any(|b| b.level >= 3));
-        assert_eq!(state.new_repositories.len(), 1, "new repos: {}", state.new_repositories.len());
+        assert_eq!(
+            state.new_repositories.len(),
+            1,
+            "new repos: {}",
+            state.new_repositories.len()
+        );
+        let history = crate::views::growth_history(&conn, "demo", 30).unwrap();
+        assert_eq!(history.len(), 14, "history frames");
+        assert!(history[13].buildings >= 1);
+        assert!(!history[13].levels.is_empty());
     }
 
     #[test]

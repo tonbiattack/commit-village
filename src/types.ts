@@ -137,6 +137,21 @@ export interface NewRepo {
   pushedAt: number | null;
 }
 
+export interface SnapshotBuilding {
+  repositoryId: number;
+  level: number;
+}
+
+export interface Snapshot {
+  day: string;
+  capturedAt: number;
+  commitsSeen: number;
+  commitsRewarded: number;
+  gold: number;
+  buildings: number;
+  levels: SnapshotBuilding[];
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;

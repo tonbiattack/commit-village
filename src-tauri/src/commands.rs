@@ -108,7 +108,9 @@ fn collect_state_inner(state: &AppState) -> AppResult<VillageState> {
         Some(account) => {
             game::tick_production(&conn, &account, crate::now_ts())?;
             let has_token = secrets::exists(&account);
-            views::build_state(&conn, &account, false, has_token, &runtime)
+            let built = views::build_state(&conn, &account, false, has_token, &runtime)?;
+            let _ = views::capture_snapshot(&conn, &account, crate::now_ts());
+            Ok(built)
         }
         None => views::empty_state(&conn, false, false, &runtime),
     }
@@ -1002,6 +1004,126 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Daily history for the growth chart and the timelapse preview.
+#[tauri::command]
+pub async fn growth_history(
+    app: AppHandle,
+    days: Option<u32>,
+) -> AppResult<Vec<views::SnapshotView>> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let days = days.unwrap_or(90).clamp(1, 365);
+        let (demo_mode, account) = {
+            let conn = lock(&state.db);
+            (is_demo(&conn)?, active_account(&conn)?)
+        };
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            return views::growth_history(conn, "demo", days);
+        }
+        match account {
+            Some(account) => views::growth_history(&lock(&state.db), &account, days),
+            None => Ok(Vec::new()),
+        }
+    })
+    .await
+}
+
+fn b64_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Minimal standard base64 decoder (no padding requirements, no line breaks).
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let payload = input.rsplit(',').next()?.trim();
+    let mut out = Vec::with_capacity(payload.len() / 4 * 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    let mut padding = 0usize;
+    for byte in payload.bytes() {
+        if byte == b'=' {
+            padding += 1;
+            continue;
+        }
+        let value = b64_value(byte)? as u32;
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    if padding > 2 || bits >= 6 {
+        return None;
+    }
+    Some(out)
+}
+
+/// Pictures first (easy to find), then the app data folder: Windows Defender's
+/// controlled folder access can reject writes to Pictures for unsigned apps.
+fn image_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    // Lets tests and packaged builds redirect exports somewhere writable.
+    if let Some(dir) = std::env::var_os("COMMIT_VILLAGE_IMAGE_DIR") {
+        dirs.push(std::path::PathBuf::from(dir));
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        dirs.push(
+            std::path::PathBuf::from(home)
+                .join("Pictures")
+                .join("commit-village"),
+        );
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(
+            std::path::PathBuf::from(appdata)
+                .join("commit-village")
+                .join("images"),
+        );
+    }
+    dirs.push(std::env::temp_dir().join("commit-village"));
+    dirs
+}
+
+fn save_image(data_base64: &str) -> AppResult<String> {
+    let bytes = decode_base64(data_base64).ok_or_else(|| AppError::msg("画像データが不正です"))?;
+    let name = format!(
+        "commit-village-{}.png",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    );
+    let mut last_error = None;
+    for dir in image_dirs() {
+        let path = dir.join(&name);
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            last_error = Some(format!("{}: {error}", dir.display()));
+            continue;
+        }
+        match std::fs::write(&path, &bytes) {
+            Ok(()) => return Ok(path.display().to_string()),
+            Err(error) => last_error = Some(format!("{}: {error}", path.display())),
+        }
+    }
+    Err(AppError::msg(format!(
+        "画像を保存できません: {}",
+        last_error.unwrap_or_else(|| "保存先がありません".into())
+    )))
+}
+
+/// Saves a PNG captured from the canvas and returns the written path.
+#[tauri::command]
+pub async fn save_village_image(app: AppHandle, data_base64: String) -> AppResult<String> {
+    blocking(app, move |_app| save_image(&data_base64)).await
+}
+
 #[cfg(test)]
 mod kind_tests {
     use super::*;
@@ -1035,5 +1157,38 @@ mod kind_tests {
     fn unknown_kind_is_rejected() {
         let conn = db::open_memory().expect("memory db");
         assert!(apply_building_kind(&conn, 7, Some("castle")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use crate::db;
+
+    #[test]
+    fn snapshots_keep_one_row_per_day() {
+        let conn = db::open_memory().expect("memory db");
+        crate::db::ensure_account(&conn, "octo", None, None).expect("account");
+        views::capture_snapshot(&conn, "octo", 1_700_000_000).expect("first");
+        views::capture_snapshot(&conn, "octo", 1_700_000_500).expect("same day");
+        views::capture_snapshot(&conn, "octo", 1_700_090_000).expect("next day");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snapshots", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(count, 2);
+        let rows = views::growth_history(&conn, "octo", 30).expect("history");
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].captured_at <= rows[1].captured_at);
+    }
+
+    #[test]
+    fn base64_decoder_handles_png_payloads() {
+        assert_eq!(decode_base64("aGVsbG8=").expect("decode"), b"hello");
+        assert_eq!(
+            decode_base64("data:image/png;base64,aGVsbG8=").expect("data url"),
+            b"hello"
+        );
+        assert!(decode_base64("***").is_none());
+        assert!(decode_base64("a").is_none());
     }
 }

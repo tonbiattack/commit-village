@@ -81,6 +81,8 @@ pub fn run() {
             commands::set_building_kind,
             commands::dismiss_new_repositories,
             commands::adopt_new_repositories,
+            commands::growth_history,
+            commands::save_village_image,
             commands::claim_daily_bonus,
             commands::sync_now,
             commands::public_settings,

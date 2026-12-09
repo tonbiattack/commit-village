@@ -672,6 +672,128 @@ fn stats_for(conn: &Connection, account_id: &str, day_start: i64) -> AppResult<S
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotBuilding {
+    pub repository_id: i64,
+    pub level: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotView {
+    pub day: String,
+    pub captured_at: i64,
+    pub commits_seen: i64,
+    pub commits_rewarded: i64,
+    pub gold: i64,
+    pub buildings: i64,
+    pub levels: Vec<SnapshotBuilding>,
+}
+
+pub fn local_day(now: i64) -> String {
+    Local
+        .timestamp_opt(now, 0)
+        .single()
+        .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "1970-01-01".into())
+}
+
+/// Stores at most one snapshot per local day: the first state seen that day wins,
+/// so the history reads as "how the village looked when the day started".
+pub fn capture_snapshot(conn: &Connection, account_id: &str, now: i64) -> AppResult<()> {
+    let day = local_day(now);
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM snapshots WHERE account_id = ?1 AND day = ?2",
+        params![account_id, day],
+        |row| row.get(0),
+    )?;
+    if exists > 0 {
+        return Ok(());
+    }
+    let (commits_rewarded, buildings) = conn.query_row(
+        "SELECT COALESCE(SUM(b.rewarded_commits), 0), COUNT(b.repository_id)
+         FROM buildings b JOIN repositories r ON r.id = b.repository_id
+         WHERE r.account_id = ?1",
+        params![account_id],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    )?;
+    let commits_seen: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM commits c JOIN repositories r ON r.id = c.repository_id
+         WHERE r.account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    let gold: i64 = conn
+        .query_row(
+            "SELECT COALESCE(gold, 0) FROM wallet WHERE account_id = ?1",
+            params![account_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    let mut stmt = conn.prepare(
+        "SELECT b.repository_id, b.level FROM buildings b
+         JOIN repositories r ON r.id = b.repository_id
+         WHERE r.account_id = ?1 ORDER BY b.repository_id",
+    )?;
+    let levels = stmt
+        .query_map(params![account_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    conn.execute(
+        "INSERT INTO snapshots
+            (account_id, day, captured_at, commits_seen, commits_rewarded, gold, buildings, levels)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            account_id,
+            day,
+            now,
+            commits_seen,
+            commits_rewarded,
+            gold,
+            buildings,
+            serde_json::to_string(&levels).unwrap_or_else(|_| "[]".into())
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn growth_history(
+    conn: &Connection,
+    account_id: &str,
+    days: u32,
+) -> AppResult<Vec<SnapshotView>> {
+    let mut stmt = conn.prepare(
+        "SELECT day, captured_at, commits_seen, commits_rewarded, gold, buildings, levels
+         FROM snapshots WHERE account_id = ?1 ORDER BY day DESC LIMIT ?2",
+    )?;
+    let mut rows = stmt
+        .query_map(params![account_id, days], |row| {
+            let levels_json: String = row.get(6)?;
+            let levels = serde_json::from_str::<Vec<(i64, i64)>>(&levels_json)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(repository_id, level)| SnapshotBuilding {
+                    repository_id,
+                    level,
+                })
+                .collect();
+            Ok(SnapshotView {
+                day: row.get(0)?,
+                captured_at: row.get(1)?,
+                commits_seen: row.get(2)?,
+                commits_rewarded: row.get(3)?,
+                gold: row.get(4)?,
+                buildings: row.get(5)?,
+                levels,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.reverse();
+    Ok(rows)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
