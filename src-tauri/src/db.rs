@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS achievements (
 );
 "#;
 
+/// v3 records an optional manual kind per building. A missing row means
+/// "automatic", so the classifier can keep improving without a migration.
+pub const SCHEMA_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS building_kinds (
+    repository_id   INTEGER PRIMARY KEY,
+    kind            TEXT NOT NULL
+);
+"#;
 /// Default settings. Rewards and timings are deliberately data, not constants,
 /// so they can be tuned without a schema migration.
 pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
@@ -177,6 +185,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 2 {
         conn.execute_batch(SCHEMA_V2)?;
+    }
+    if version < 3 {
+        conn.execute_batch(SCHEMA_V3)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

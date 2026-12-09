@@ -678,6 +678,26 @@ export class VillageRenderer {
     if (!daylight && palette.lit) {
       g.circle(left + w * 0.5, windowY + windowSize / 2, Math.max(16, w * 0.26)).fill(0xffc861, 0.05);
     }
+    // kind-specific facade
+    if (building.kind === 'workshop') {
+      g.rect(left + w * 0.74, -h - roofHeight * 0.9, w * 0.12, roofHeight * 0.9).fill(0x5b4a3a);
+      g.rect(left + w * 0.72, -h - roofHeight * 0.98, w * 0.16, 4).fill(0x483a2d);
+      g.circle(left + w * 0.2, -h * 0.45, Math.max(3, w * 0.06)).fill(0x8a8f99);
+      g.circle(left + w * 0.2, -h * 0.45, Math.max(2, w * 0.04)).fill(0x3a3f47);
+    } else if (building.kind === 'shop') {
+      const awningW = w * 0.86;
+      const ax = left + (w - awningW) / 2;
+      const ay = -h * 0.55;
+      for (let i = 0; i < 5; i += 1) {
+        g.rect(ax + (awningW / 5) * i, ay, awningW / 5, 7).fill(i % 2 === 0 ? 0xd9d2c2 : 0xb64f45);
+      }
+      g.rect(ax, ay + 7, awningW, 2).fill(0x7a3a33);
+    } else if (building.kind === 'arcade') {
+      const signW = w * 0.5;
+      g.roundRect(-signW / 2, -h - roofHeight * 0.42, signW, 9, 3).fill(0x2b2350);
+      g.roundRect(-signW / 2 + 2, -h - roofHeight * 0.42 + 2, signW - 4, 5, 2).fill(0x7bd6ff, 0.9);
+      g.circle(0, -h * 0.5, Math.max(4, w * 0.07)).fill(0xff7ad9, 0.85);
+    }
     // level pips
     const pips = Math.min(building.level, 10);
     for (let i = 0; i < pips; i += 1) {
