@@ -216,6 +216,17 @@ export interface Backfill {
   message: string | null;
 }
 
+export type Rarity = 'common' | 'rare' | 'legendary';
+
+export interface RareVillager {
+  id: string;
+  name: string;
+  rarity: Rarity;
+  hint: string;
+  unlockedAt: number | null;
+  source: string | null;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -229,6 +240,7 @@ export interface VillageState {
   decorations: string[];
   catalog: Decoration[];
   achievements: Achievement[];
+  rare: RareVillager[];
   agents: Agent[];
   prestige: Prestige;
   facilities: Facility[];

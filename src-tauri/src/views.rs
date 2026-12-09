@@ -9,6 +9,7 @@ use crate::db;
 use crate::error::AppResult;
 use crate::game::{self, next_threshold};
 use crate::github::RateLimit;
+use crate::rare;
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,6 +221,7 @@ pub struct VillageState {
     pub decorations: Vec<String>,
     pub catalog: Vec<DecorationView>,
     pub achievements: Vec<AchievementView>,
+    pub rare: Vec<rare::RareView>,
     /// Last known token permission report for the active account.
     pub auth: Option<TokenReportView>,
     /// Activity from the last 24 hours, newest first. The UI plays a short
@@ -407,6 +409,7 @@ pub fn build_state(
     // Evaluate achievements first: an unlock pays gold, and the wallet value
     // returned below must already include that reward.
     let achievements = achievements::refresh(conn, account_id, now)?;
+    let rare_villagers = rare::collection(conn, account_id)?;
 
     let account = conn
         .query_row(
@@ -675,6 +678,7 @@ pub fn build_state(
         decorations,
         catalog,
         achievements,
+        rare: rare_villagers,
         auth,
         recent_events,
         new_repositories,
@@ -793,6 +797,7 @@ pub fn empty_state(
         settings: public_settings(&settings),
         decorations: Vec::new(),
         achievements: Vec::new(),
+        rare: Vec::new(),
         auth: None,
         recent_events: Vec::new(),
         new_repositories: Vec::new(),

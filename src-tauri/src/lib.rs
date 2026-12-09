@@ -11,6 +11,7 @@ mod game;
 mod github;
 mod kinds;
 mod panel;
+mod rare;
 mod secrets;
 mod settings;
 mod sync;

@@ -7,7 +7,7 @@ import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season
 import { stageFor } from './stage';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
-import type { ActivityEvent, Agent, Building, VillageState } from './types';
+import type { ActivityEvent, Agent, Building, RareVillager, VillageState } from './types';
 
 interface Villager {
   node: Container;
@@ -16,6 +16,21 @@ interface Villager {
   phase: number;
   speed: number;
   range: number;
+}
+
+const RARITY_COLORS: Record<RareVillager['rarity'], number> = {
+  common: 0xb9c6b4,
+  rare: 0x6fb3e8,
+  legendary: 0xe9b949,
+};
+
+interface RareSprite {
+  node: Container;
+  baseY: number;
+  x: number;
+  dir: number;
+  speed: number;
+  phase: number;
 }
 
 interface AgentSprite {
@@ -36,6 +51,7 @@ interface HouseEntry {
 
 interface VillageCallbacks {
   onSelect(building: Building): void;
+  onRare(villager: RareVillager): void;
   onHover(building: Building | null, clientX: number, clientY: number): void;
   onPlace(kind: 'building' | 'decoration', refId: string, x: number): void;
 }
@@ -119,6 +135,8 @@ export class VillageRenderer {
   private decoLayer = new Container();
   private buildingLayer = new Container();
   private villagerLayer = new Container();
+  private rareLayer = new Container();
+  private rareSprites = new Map<string, RareSprite>();
   private overlay = new Graphics();
   private sky = new Graphics();
   private fxLayer = new Container();
@@ -183,7 +201,7 @@ export class VillageRenderer {
     });
     this.app = app;
     app.stage.addChild(this.sky, this.stageRoot);
-    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.villagerLayer, this.fxLayer, this.overlay);
+    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.villagerLayer, this.rareLayer, this.fxLayer, this.overlay);
     app.ticker.add((ticker) => this.tick(ticker.deltaMS));
     app.ticker.maxFPS = 30;
 
@@ -461,6 +479,8 @@ export class VillageRenderer {
     this.clearLayer(this.buildingLayer);
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
+    this.clearLayer(this.rareLayer);
+    this.rareSprites.clear();
     this.houses = [];
     this.villagers = [];
     this.layout();
@@ -481,6 +501,8 @@ export class VillageRenderer {
     this.clearLayer(this.buildingLayer);
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
+    this.clearLayer(this.rareLayer);
+    this.rareSprites.clear();
     this.houses = [];
     this.villagers = [];
     this.agents = [];
@@ -493,6 +515,7 @@ export class VillageRenderer {
     this.drawDecorations(width, height);
     this.layoutHouses(width, height);
     this.drawOverlay(width, height);
+    this.syncRareVillagers();
     this.clampScroll();
     this.app.render();
   }
@@ -1077,6 +1100,69 @@ export class VillageRenderer {
     void node;
   }
 
+  private syncRareVillagers(): void {
+    if (!this.state) return;
+    const unlocked = this.state.rare.filter((villager) => villager.unlockedAt !== null);
+    const alive = new Set(unlocked.map((villager) => villager.id));
+    for (const [id, sprite] of this.rareSprites) {
+      if (alive.has(id)) continue;
+      sprite.node.destroy({ children: true });
+      this.rareSprites.delete(id);
+    }
+    for (const villager of unlocked) {
+      if (this.rareSprites.has(villager.id)) continue;
+      this.rareSprites.set(villager.id, this.createRareSprite(villager));
+    }
+  }
+
+  private createRareSprite(villager: RareVillager): RareSprite {
+    const color = RARITY_COLORS[villager.rarity];
+    const node = new Container();
+    const g = new Graphics();
+    g.ellipse(0, 1, 6, 2).fill({ color: 0x000000, alpha: 0.22 });
+    g.moveTo(-4, -8)
+      .quadraticCurveTo(0, -12, 4, -8)
+      .lineTo(3, 0)
+      .lineTo(-3, 0)
+      .closePath()
+      .fill(color);
+    g.circle(0, -12, 3).fill(0xf0d2ae);
+    if (villager.rarity === 'legendary') {
+      g.star(0, -18, 4, 2, 4).fill(0xffe08a);
+    } else if (villager.rarity === 'rare') {
+      g.circle(0, -19, 1.4).fill(0xfff6d0);
+    }
+    node.addChild(g);
+    const label = new Text({
+      text: villager.name,
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 8,
+        fill: 0xf3ead8,
+        stroke: { color: 0x14170f, width: 3 },
+      },
+    });
+    label.anchor.set(0.5, 0);
+    label.y = 3;
+    node.addChild(label);
+    const x = 24 + Math.random() * Math.max(40, this.sceneWidth - 48);
+    node.x = x;
+    node.y = this.sceneHeight - 18;
+    node.eventMode = 'static';
+    node.cursor = 'pointer';
+    node.hitArea = new Rectangle(-12, -24, 24, 32);
+    node.on('pointertap', () => this.callbacks.onRare(villager));
+    this.rareLayer.addChild(node);
+    return {
+      node,
+      baseY: this.sceneHeight - 18,
+      x,
+      dir: Math.random() > 0.5 ? 1 : -1,
+      speed: 9 + Math.random() * 8,
+      phase: Math.random() * Math.PI * 2,
+    };
+  }
+
   private drawOverlay(width: number, height: number): void {
     const palette = PALETTES[this.phase];
     this.overlay.clear();
@@ -1108,6 +1194,19 @@ export class VillageRenderer {
       for (const agent of this.agents) {
         const bob = agent.resting ? 0.25 : agent.working ? 0.8 : 0.4;
         agent.node.y = agent.baseY + Math.sin(this.elapsed * (agent.working ? 6 : 2) + agent.phase) * bob;
+      }
+      for (const sprite of this.rareSprites.values()) {
+        sprite.x += sprite.dir * sprite.speed * (deltaMs / 1000);
+        if (sprite.x < 16) {
+          sprite.x = 16;
+          sprite.dir = 1;
+        } else if (sprite.x > this.sceneWidth - 16) {
+          sprite.x = this.sceneWidth - 16;
+          sprite.dir = -1;
+        }
+        sprite.node.x = sprite.x;
+        sprite.node.y = sprite.baseY + Math.sin(this.elapsed * 2 + sprite.phase) * 1.2;
+        sprite.node.scale.x = sprite.dir;
       }
       for (const villager of this.villagers) {
         const x = villager.homeX + Math.sin(this.elapsed * villager.speed + villager.phase) * villager.range;

@@ -235,6 +235,11 @@ pub fn seed(conn: &mut Connection, now: i64) -> AppResult<()> {
     game::tick_production(conn, "demo", now)?;
     seed_history(conn, now)?;
     seed_agents(conn, now)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO rare_villagers (account_id, villager_id, unlocked_at, source)
+         VALUES ('demo', 'mori-no-neko', ?1, 'draw')",
+        rusqlite::params![now - 2 * 86_400],
+    )?;
     Ok(())
 }
 
