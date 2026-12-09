@@ -109,6 +109,9 @@ pub struct PublicSettings {
     pub sound: bool,
     pub window_height: i64,
     pub balance_preset: String,
+    pub time_of_day: String,
+    pub season: String,
+    pub weather: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -306,6 +309,17 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         } else {
             settings.raw("balance_preset").to_string()
         },
+        time_of_day: raw_or(settings, "time_of_day", "auto"),
+        season: raw_or(settings, "season", "auto"),
+        weather: raw_or(settings, "weather", "auto"),
+    }
+}
+
+fn raw_or(settings: &Settings, key: &str, fallback: &str) -> String {
+    if settings.raw(key).is_empty() {
+        fallback.to_string()
+    } else {
+        settings.raw(key).to_string()
     }
 }
 

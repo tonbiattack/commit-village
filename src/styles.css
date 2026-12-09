@@ -1154,3 +1154,32 @@ label.toggle input:checked::after {
 .agent-repo-select {
   max-width: 150px;
 }
+
+.scenery-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.scenery-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted, #9aa4b2);
+}
+
+.scenery-field .preset-row {
+  margin: 0;
+}
+
+.scenery-field .preset {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.scenery-label {
+  font-weight: 600;
+  color: var(--text, #e8eef7);
+}
