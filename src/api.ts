@@ -9,12 +9,14 @@ import type {
   RepoOption,
   SetupStatus,
   SyncReport,
+  TokenReport,
   VillageState,
 } from './types';
 
 export const getState = () => invoke<VillageState>('get_state');
 export const setupStatus = () => invoke<SetupStatus>('setup_status');
 export const saveToken = (token: string) => invoke<VillageState>('save_token', { token });
+export const checkTokenPermissions = () => invoke<TokenReport | null>('check_token_permissions');
 export const clearToken = () => invoke<void>('clear_token');
 export const switchAccount = (login: string) => invoke<void>('switch_account', { login });
 export const deleteLocalData = () => invoke<void>('delete_local_data');
@@ -60,6 +62,8 @@ export const api = {
   getState,
   setupStatus,
   saveToken,
+  checkTokenPermissions,
+  claimDailyBonus,
   clearToken,
   switchAccount,
   deleteLocalData,

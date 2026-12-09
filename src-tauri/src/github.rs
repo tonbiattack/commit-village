@@ -126,11 +126,83 @@ pub trait GitHubApi {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenReport {
+    /// "classic", "fine-grained" or "unknown" (no request made yet).
+    pub kind: String,
+    pub scopes: Vec<String>,
+    pub read_only: bool,
+    pub warnings: Vec<String>,
+}
+
+impl Default for TokenReport {
+    fn default() -> Self {
+        Self {
+            kind: "unknown".to_string(),
+            scopes: Vec::new(),
+            read_only: false,
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// Classic PATs are the only tokens that expose scopes via `X-OAuth-Scopes`;
+/// fine-grained PATs omit the header, which is how they are told apart.
+pub const WRITE_SCOPES: [&str; 12] = [
+    "repo",
+    "public_repo",
+    "workflow",
+    "delete_repo",
+    "admin:org",
+    "admin:public_key",
+    "admin:repo_hook",
+    "admin:gpg_key",
+    "gist",
+    "write:packages",
+    "delete:packages",
+    "codespace",
+];
+
+pub fn parse_scopes(header: &str) -> Vec<String> {
+    let mut scopes: Vec<String> = header
+        .split(',')
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty())
+        .map(|scope| scope.to_ascii_lowercase())
+        .collect();
+    scopes.sort();
+    scopes.dedup();
+    scopes
+}
+
+pub fn classify_scopes(scopes: &[String]) -> (bool, Vec<String>) {
+    let write: Vec<&str> = scopes
+        .iter()
+        .map(String::as_str)
+        .filter(|scope| {
+            WRITE_SCOPES.contains(scope)
+                || scope.starts_with("write:")
+                || scope.starts_with("admin:")
+        })
+        .collect();
+    let mut warnings = Vec::new();
+    if !write.is_empty() {
+        warnings.push(format!(
+            "書き込み権限が含まれています（{}）。読み取り専用にするなら Fine-grained PAT の Contents / Pull requests / Issues を Read で発行してください。",
+            write.join(", ")
+        ));
+    }
+    (write.is_empty(), warnings)
+}
+
 pub struct GitHubHttp {
     client: reqwest::blocking::Client,
     token: String,
     base: String,
     rate: Mutex<Option<RateLimit>>,
+    oauth_scopes: Mutex<Option<Vec<String>>>,
+    requests: Mutex<u64>,
 }
 
 impl GitHubHttp {
@@ -148,7 +220,49 @@ impl GitHubHttp {
             token: token.into(),
             base: base.trim_end_matches('/').to_string(),
             rate: Mutex::new(None),
+            oauth_scopes: Mutex::new(None),
+            requests: Mutex::new(0),
         })
+    }
+
+    /// Reports what the token can do, based on its `X-OAuth-Scopes` header.
+    pub fn token_report(&self) -> TokenReport {
+        let seen = self.requests.lock().map(|guard| *guard).unwrap_or(0) > 0;
+        match self.oauth_scopes.lock().ok().and_then(|guard| guard.clone()) {
+            Some(scopes) => {
+                let (read_only, warnings) = classify_scopes(&scopes);
+                TokenReport {
+                    kind: "classic".to_string(),
+                    scopes,
+                    read_only,
+                    warnings,
+                }
+            }
+            None if seen => TokenReport {
+                kind: "fine-grained".to_string(),
+                scopes: Vec::new(),
+                read_only: true,
+                warnings: vec![
+                    "Fine-grained PAT はスコープを返さないため、付与した権限は GitHub の設定画面で確認してください（Contents / Pull requests / Issues = Read、Metadata = Read）。"
+                        .to_string(),
+                ],
+            },
+            None => TokenReport::default(),
+        }
+    }
+
+    fn capture_auth(&self, headers: &reqwest::header::HeaderMap) {
+        if let Ok(mut guard) = self.requests.lock() {
+            *guard += 1;
+        }
+        if let Some(value) = headers
+            .get("x-oauth-scopes")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Ok(mut guard) = self.oauth_scopes.lock() {
+                *guard = Some(parse_scopes(value));
+            }
+        }
     }
 
     fn url(&self, path: &str) -> String {
@@ -170,6 +284,7 @@ impl GitHubHttp {
             request = request.query(query);
         }
         let response = request.send()?;
+        self.capture_auth(response.headers());
         self.capture_rate(response.headers());
         let status = response.status();
         if !status.is_success() {
@@ -215,10 +330,10 @@ impl GitHubHttp {
             401 => AppError::msg("GitHubトークンが無効です。設定から保存し直してください。"),
             403 | 429 if remaining == 0 => AppError::rate_limited(reset_at),
             403 => AppError::msg(
-                "GitHub APIへのアクセスが拒否されました（403）。トークンの権限を確認してください。",
+                "GitHub APIへのアクセスが拒否されました（403）。トークンの権限を確認してください。Fine-grained PAT なら Contents / Pull requests / Issues の Read が必要です。",
             ),
             404 => AppError::msg(format!(
-                "GitHubリソースが見つかりません（404: {path}）。表示権限を確認してください。"
+                "GitHubリソースが見つかりません（404: {path}）。表示権限（Fine-grained PAT の Contents / Metadata など）を確認してください。"
             )),
             _ => AppError::msg(format!("GitHub APIエラー（HTTP {status}: {path}）")),
         }
@@ -400,5 +515,49 @@ mod tests {
         assert_eq!(parse_ts("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_ts("2024-01-02T03:04:05Z"), Some(1704164645));
         assert_eq!(parse_ts("not a date"), None);
+    }
+
+    #[test]
+    fn parses_and_dedupes_scopes() {
+        assert_eq!(
+            parse_scopes("read:user, repo ,read:org,repo"),
+            vec!["read:org", "read:user", "repo"]
+        );
+        assert!(parse_scopes(" ").is_empty());
+    }
+
+    #[test]
+    fn flags_write_scopes_and_accepts_read_only_ones() {
+        let (read_only, warnings) = classify_scopes(&parse_scopes("read:user, read:org, project"));
+        assert!(read_only);
+        assert!(warnings.is_empty());
+
+        let (read_only, warnings) = classify_scopes(&parse_scopes("repo, workflow"));
+        assert!(!read_only);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("repo"));
+        assert!(warnings[0].contains("workflow"));
+
+        let (read_only, _) = classify_scopes(&parse_scopes("admin:org, write:packages"));
+        assert!(!read_only);
+    }
+
+    /// Opt-in check against the real API: set COMMIT_VILLAGE_LIVE_TOKEN.
+    #[test]
+    #[ignore = "live GitHub; set COMMIT_VILLAGE_LIVE_TOKEN"]
+    fn live_token_report_reads_classic_scopes() {
+        let token = std::env::var("COMMIT_VILLAGE_LIVE_TOKEN")
+            .expect("COMMIT_VILLAGE_LIVE_TOKEN is not set");
+        let api = GitHubHttp::new(token).unwrap();
+        api.viewer().unwrap();
+        let report = api.token_report();
+        println!(
+            "kind={} read_only={} scopes={:?}",
+            report.kind, report.read_only, report.scopes
+        );
+        assert_eq!(report.kind, "classic");
+        assert!(!report.scopes.is_empty());
+        assert!(!report.read_only);
+        assert!(!report.warnings.is_empty());
     }
 }

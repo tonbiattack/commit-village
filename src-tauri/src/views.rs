@@ -116,6 +116,35 @@ pub struct DecorationView {
     pub owned: bool,
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenReportView {
+    pub login: String,
+    /// "classic", "fine-grained" or "unknown".
+    pub kind: String,
+    pub scopes: Vec<String>,
+    pub read_only: bool,
+    pub warnings: Vec<String>,
+    pub checked_at: i64,
+}
+
+pub const TOKEN_REPORT_KEY: &str = "token_report";
+
+pub fn load_token_report(settings: &crate::settings::Settings) -> Option<TokenReportView> {
+    let raw = settings.raw(TOKEN_REPORT_KEY);
+    if raw.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<TokenReportView>(raw).ok()
+}
+
+pub fn save_token_report(conn: &rusqlite::Connection, report: &TokenReportView) -> AppResult<()> {
+    let raw = serde_json::to_string(report).map_err(|error| {
+        crate::error::AppError::msg(format!("権限情報を保存できません: {error}"))
+    })?;
+    crate::db::set_setting(conn, TOKEN_REPORT_KEY, &raw)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageState {
@@ -131,6 +160,8 @@ pub struct VillageState {
     pub decorations: Vec<String>,
     pub catalog: Vec<DecorationView>,
     pub achievements: Vec<AchievementView>,
+    /// Last known token permission report for the active account.
+    pub auth: Option<TokenReportView>,
     pub generated_at: i64,
 }
 
@@ -334,6 +365,12 @@ pub fn build_state(
         })
         .collect();
 
+    let auth = load_token_report(&settings).filter(|report| {
+        account
+            .as_ref()
+            .is_some_and(|account| account.login == report.login)
+    });
+
     Ok(VillageState {
         account,
         demo,
@@ -373,6 +410,7 @@ pub fn build_state(
         decorations,
         catalog,
         achievements,
+        auth,
         generated_at: now,
     })
 }
@@ -410,6 +448,7 @@ pub fn empty_state(
         settings: public_settings(&settings),
         decorations: Vec::new(),
         achievements: Vec::new(),
+        auth: None,
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

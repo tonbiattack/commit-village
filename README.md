@@ -43,17 +43,38 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 
 1. [Releases](https://github.com/tonbiattack/commit-village/releases) から `commit-village_x.y.z_x64-setup.exe` をダウンロードして実行します。
 2. 起動すると右下に村が現れます。初回は設定パネルが開きます。
-3. GitHub の Personal Access Token（classic）を貼り付けます。
+3. GitHub の Personal Access Token を貼り付けます（Fine-grained PAT 推奨）。
 
-### 必要なトークンスコープ
+### GitHub トークンの権限
 
-| スコープ | 用途 |
-| --- | --- |
-| `public_repo` | 公開リポジトリの読み取り（プライベートも含める場合は `repo`） |
-| `read:user` | 自分のログイン名とコントリビューションの取得 |
+Commit Village は **読み取りだけ** で動きます。書き込み権限は不要です。
+
+| 見たい範囲 | Fine-grained PAT | Classic PAT |
+| --- | --- | --- |
+| 公開リポジトリのみ | リポジトリを選択し、**Contents: Read** / **Pull requests: Read** / **Issues: Read**（Metadata: Read は自動付与） | スコープなし（`read:user` は任意） |
+| プライベートも含む | 上記に加えて対象リポジトリを選択 | `repo`（**書き込み権限を含む**） |
+
+使用する API と必要権限:
+
+| API | 用途 | Fine-grained |
+| --- | --- | --- |
+| `GET /user` | ログイン名・アバター | Metadata: Read |
+| `GET /user/repos` | リポジトリ一覧 | Metadata: Read |
+| `GET /repos/{owner}/{repo}` | 既定ブランチ・言語 | Metadata: Read |
+| `GET /repos/{owner}/{repo}/branches` | ブランチ一覧 | Contents: Read |
+| `GET /repos/{owner}/{repo}/commits` | コミット | Contents: Read |
+| `GET /repos/{owner}/{repo}/pulls` | マージ済み PR | Pull requests: Read |
+| `GET /repos/{owner}/{repo}/pulls/{number}/commits` | PR 内コミット | Pull requests: Read + Contents: Read |
+| `GET /repos/{owner}/{repo}/issues` | クローズ済み Issue | Issues: Read |
+| `GET /repos/{owner}/{repo}/releases` | リリース | Contents: Read |
+
+- 認証済みリクエストの上限は **5,000 回/時**。同期はリポジトリ数・ブランチ数・ページ数を設定で制限します。
+- Classic PAT では `X-OAuth-Scopes` を読んで書き込み権限（`repo` など）を検出し、設定パネルに警告を出します。
+- Fine-grained PAT はスコープを返さないため、付与内容は GitHub の設定画面で確認してください。設定パネルの「権限を再チェック」で `/user` への疎通と種類を再確認できます。
+- 権限不足のときは 403/404 のエラーメッセージに必要な権限を表示します。
 
 トークンは Windows Credential Manager に保存され、DB には保存されません。
-「トークンを削除」で即座に消せます。
+「接続を解除」で即座に消せます。
 
 ## 使い方
 

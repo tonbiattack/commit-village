@@ -166,6 +166,34 @@ body {
   opacity: 0.75;
 }
 
+.scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.scope-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-family: "Cascadia Code", Consolas, monospace;
+}
+
+.warning {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 179, 90, 0.32);
+  background: rgba(255, 179, 90, 0.1);
+  color: var(--gold);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
 .achievements-card {
   grid-column: 1 / -1;
 }
@@ -586,6 +614,29 @@ label.check input {
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid var(--line);
   margin-bottom: 10px;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.avatar.placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 15px;
 }
 
 .list {

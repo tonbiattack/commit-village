@@ -4,6 +4,7 @@ src-tauri/target/
 src-tauri/gen/schemas/
 .demo-data/
 .live-data/
+.live-data*/
 live-data/
 *.log
 .DS_Store
