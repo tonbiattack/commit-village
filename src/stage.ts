@@ -1,4 +1,4 @@
-export type StageId = "hamlet" | "village" | "town" | "city";
+export type StageId = "hamlet" | "village" | "town" | "city" | "metropolis" | "megacity";
 
 export interface Stage {
   id: StageId;
@@ -14,6 +14,8 @@ export const STAGES: Stage[] = [
   { id: "village", label: "村", minCommits: 100, skyline: 4 },
   { id: "town", label: "町", minCommits: 1000, skyline: 8 },
   { id: "city", label: "都市", minCommits: 5000, skyline: 14 },
+  { id: "metropolis", label: "大都市", minCommits: 20000, skyline: 18 },
+  { id: "megacity", label: "巨大都市", minCommits: 50000, skyline: 24 },
 ];
 
 export interface StageProgress {

@@ -10,15 +10,21 @@ describe("stageFor", () => {
     expect(stageFor(1000).stage.id).toBe("town");
     expect(stageFor(4999).stage.id).toBe("town");
     expect(stageFor(5000).stage.id).toBe("city");
-    expect(stageFor(1_000_000).stage.id).toBe("city");
+    expect(stageFor(19_999).stage.id).toBe("city");
+    expect(stageFor(20_000).stage.id).toBe("metropolis");
+    expect(stageFor(49_999).stage.id).toBe("metropolis");
+    expect(stageFor(50_000).stage.id).toBe("megacity");
+    expect(stageFor(1_000_000).stage.id).toBe("megacity");
   });
 
   it("reports progress within the current stage", () => {
     expect(stageFor(100).percent).toBe(0);
     expect(stageFor(550).percent).toBe(50);
     expect(stageFor(999).percent).toBe(100);
-    expect(stageFor(5000).percent).toBe(100);
-    expect(stageFor(5000).next).toBeNull();
+    expect(stageFor(5000).percent).toBe(0);
+    expect(stageFor(5000).next?.id).toBe("metropolis");
+    expect(stageFor(50_000).percent).toBe(100);
+    expect(stageFor(50_000).next).toBeNull();
   });
 
   it("keeps stages ordered and clamps negative input", () => {
@@ -34,6 +40,7 @@ describe("commitsToNext", () => {
   it("counts down to the next stage", () => {
     expect(commitsToNext(0)).toBe(100);
     expect(commitsToNext(550)).toBe(450);
-    expect(commitsToNext(5000)).toBeNull();
+    expect(commitsToNext(5000)).toBe(15_000);
+    expect(commitsToNext(50_000)).toBeNull();
   });
 });

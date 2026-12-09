@@ -169,6 +169,16 @@ export interface Agent {
   repositoryId: number | null;
 }
 
+export interface Prestige {
+  count: number;
+  renown: number;
+  multiplier: number;
+  gain: number;
+  canPrestige: boolean;
+  totalCommits: number;
+  requiredCommits: number;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -183,6 +193,7 @@ export interface VillageState {
   catalog: Decoration[];
   achievements: Achievement[];
   agents: Agent[];
+  prestige: Prestige;
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];
