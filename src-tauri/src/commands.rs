@@ -7,6 +7,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::achievements::{self, DailyBonus};
+use crate::backfill;
 use crate::db;
 use crate::demo;
 use crate::error::{AppError, AppResult};
@@ -26,6 +27,7 @@ pub struct AppState {
     pub demo: Mutex<Option<Connection>>,
     pub syncing: std::sync::atomic::AtomicBool,
     pub panel_open: std::sync::atomic::AtomicBool,
+    pub backfilling: std::sync::atomic::AtomicBool,
     pub rate: Mutex<Option<RateLimit>>,
 }
 
@@ -37,6 +39,7 @@ impl AppState {
             demo: Mutex::new(None),
             syncing: std::sync::atomic::AtomicBool::new(false),
             panel_open: std::sync::atomic::AtomicBool::new(false),
+            backfilling: std::sync::atomic::AtomicBool::new(false),
             rate: Mutex::new(None),
         }
     }
@@ -571,6 +574,82 @@ fn with_active_connection<T>(
             .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
         run(&conn, &account)
     }
+}
+
+#[tauri::command]
+pub fn set_backfill_days(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    days: i64,
+) -> AppResult<VillageState> {
+    if !backfill::choices_ok(days) {
+        return Err(AppError::msg(
+            "取り込む期間は 30日・90日・365日 から選んでください",
+        ));
+    }
+    with_active_connection(&state, |conn, _| {
+        db::set_setting(conn, "backfill_days", &days.to_string())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn backfill_history(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    days: i64,
+) -> AppResult<VillageState> {
+    if !backfill::choices_ok(days) {
+        return Err(AppError::msg(
+            "取り込む期間は 30日・90日・365日 から選んでください",
+        ));
+    }
+    if state.backfilling.swap(true, Ordering::SeqCst) {
+        return Err(AppError::msg("過去の取り込みはすでに実行中です"));
+    }
+    let (account, token) = {
+        let conn = lock(&state.db);
+        if is_demo(&conn)? {
+            state.backfilling.store(false, Ordering::SeqCst);
+            return Err(AppError::msg("デモモードでは過去の取り込みを使えません"));
+        }
+        let account = active_account(&conn)?
+            .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+        db::set_setting(&conn, "backfill_days", &days.to_string())?;
+        let token = secrets::load(&account)?
+            .ok_or_else(|| AppError::msg("トークンが保存されていません"))?;
+        (account, token)
+    };
+    let data_dir = state.data_dir.clone();
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let path = data_dir.join("commit-village.db");
+        let result = (|| -> AppResult<()> {
+            let conn = db::open(&path)?;
+            let api = GitHubHttp::new(token)?;
+            backfill::run(&conn, &api, &account, days, crate::now_ts(), &mut || {
+                notify(&handle)
+            })
+        })();
+        if let Err(error) = &result {
+            if let Ok(conn) = db::open(&path) {
+                let _ = backfill::finish(
+                    &conn,
+                    &account,
+                    "error",
+                    Some(&error.to_string()),
+                    crate::now_ts(),
+                );
+            }
+        }
+        handle
+            .state::<AppState>()
+            .backfilling
+            .store(false, Ordering::SeqCst);
+        notify(&handle);
+    });
+    collect_state_inner(&state)
 }
 
 #[tauri::command]

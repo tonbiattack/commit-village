@@ -79,6 +79,8 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     auth: null,
     recentEvents: [],
     newRepositories: [],
+    backfill: null,
+    backfillDays: 90,
     generatedAt: 0,
     ...overrides,
   };

@@ -239,6 +239,10 @@ pub struct VillageState {
     pub active_village: i64,
     /// Every repository with its village, used by the village editor.
     pub village_repositories: Vec<VillageRepoView>,
+    /// Latest explicit backfill run, if one has been started.
+    pub backfill: Option<crate::backfill::BackfillView>,
+    /// Selected window for explicit backfills, in days.
+    pub backfill_days: i64,
     pub generated_at: i64,
 }
 
@@ -680,6 +684,10 @@ pub fn build_state(
         villages,
         active_village,
         village_repositories: village_repositories_view,
+        backfill: crate::backfill::load(conn, account_id)?,
+        backfill_days: db::get_setting(conn, "backfill_days")?
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(90),
         generated_at: now,
     })
 }
@@ -802,6 +810,8 @@ pub fn empty_state(
         villages: Vec::new(),
         active_village: 0,
         village_repositories: Vec::new(),
+        backfill: None,
+        backfill_days: 90,
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

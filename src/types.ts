@@ -203,6 +203,19 @@ export interface VillageRepo {
   villageId: number | null;
 }
 
+export interface Backfill {
+  status: 'idle' | 'running' | 'done' | 'error';
+  total: number;
+  done: number;
+  commits: number;
+  rewarded: number;
+  gold: number;
+  days: number;
+  startedAt: number;
+  finishedAt: number | null;
+  message: string | null;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -222,6 +235,8 @@ export interface VillageState {
   villages: Village[];
   activeVillage: number;
   villageRepositories: VillageRepo[];
+  backfill: Backfill | null;
+  backfillDays: number;
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];

@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -223,6 +223,23 @@ CREATE TABLE IF NOT EXISTS snapshots (
 "#;
 /// Default settings. Rewards and timings are deliberately data, not constants,
 /// so they can be tuned without a schema migration.
+/// v11 stores the progress of an explicit backfill run (30/90/365 days).
+pub const SCHEMA_V11: &str = r#"
+CREATE TABLE IF NOT EXISTS backfill_runs (
+    account_id  TEXT PRIMARY KEY,
+    status      TEXT NOT NULL,
+    total       INTEGER NOT NULL DEFAULT 0,
+    done        INTEGER NOT NULL DEFAULT 0,
+    commits     INTEGER NOT NULL DEFAULT 0,
+    rewarded    INTEGER NOT NULL DEFAULT 0,
+    gold        INTEGER NOT NULL DEFAULT 0,
+    days        INTEGER NOT NULL DEFAULT 90,
+    started_at  INTEGER NOT NULL,
+    finished_at INTEGER,
+    message     TEXT
+);
+"#;
+
 pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("sync_interval_minutes", "10"),
     ("include_branches", "true"),
@@ -230,6 +247,7 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("max_repos_per_run", "25"),
     ("max_pr_commits", "10"),
     ("initial_days", "365"),
+    ("backfill_days", "90"),
     ("click_through", "false"),
     ("always_on_top", "false"),
     ("animations", "true"),
@@ -298,6 +316,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 10 {
         conn.execute_batch(SCHEMA_V10)?;
+    }
+    if version < 11 {
+        conn.execute_batch(SCHEMA_V11)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

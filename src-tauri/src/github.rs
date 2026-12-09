@@ -117,6 +117,20 @@ pub trait GitHubApi {
         since: i64,
         max_pages: usize,
     ) -> AppResult<Vec<GithubCommit>>;
+    /// Commits between since and until, newest first. The default ignores
+    /// the upper bound so test doubles stay simple.
+    fn commits_until(
+        &self,
+        owner: &str,
+        name: &str,
+        sha: &str,
+        since: i64,
+        until: i64,
+        max_pages: usize,
+    ) -> AppResult<Vec<GithubCommit>> {
+        let _ = until;
+        self.commits(owner, name, sha, since, max_pages)
+    }
     fn pull_commits(&self, owner: &str, name: &str, number: i64) -> AppResult<Vec<GithubCommit>>;
     fn closed_pulls(&self, owner: &str, name: &str, since: i64) -> AppResult<Vec<GithubPull>>;
     fn closed_issues(&self, owner: &str, name: &str, since: i64) -> AppResult<Vec<GithubIssue>>;
@@ -423,6 +437,26 @@ impl GitHubApi for GitHubHttp {
             &[
                 ("sha".into(), sha.to_string()),
                 ("since".into(), iso(since)),
+            ],
+            max_pages,
+        )
+    }
+
+    fn commits_until(
+        &self,
+        owner: &str,
+        name: &str,
+        sha: &str,
+        since: i64,
+        until: i64,
+        max_pages: usize,
+    ) -> AppResult<Vec<GithubCommit>> {
+        self.paginate(
+            &format!("{}/commits", repo_path(owner, name)?),
+            &[
+                ("sha".into(), sha.to_string()),
+                ("since".into(), iso(since)),
+                ("until".into(), iso(until)),
             ],
             max_pages,
         )
