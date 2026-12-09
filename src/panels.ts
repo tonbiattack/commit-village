@@ -1,0 +1,691 @@
+import * as api from "./api";
+import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
+import type {
+  Building,
+  Decoration,
+  RepoOption,
+  SetupStatus,
+  VillageState,
+} from "./types";
+
+export type PanelKind = "settings" | "stats" | "building";
+
+export interface PanelHooks {
+  /** Asks the shell to grow or shrink the window around the panel. */
+  setOpen(open: boolean): void;
+  /** Shows a transient message in the strip. */
+  toast(message: string, kind?: "ok" | "error"): void;
+  /** Called after data-changing actions so the strip and renderer refresh. */
+  refresh(): Promise<void>;
+}
+
+type Child = Node | string | null | undefined;
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string | boolean | number | undefined> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === false) continue;
+    if (key === "class") node.className = String(value);
+    else if (key === "text") node.textContent = String(value);
+    else if (key.startsWith("on") && typeof value === "string") {
+      // Handled below through data attributes; inline handlers are not used.
+      continue;
+    } else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+function button(label: string, onClick: () => void, className = "button"): HTMLButtonElement {
+  const node = h("button", { type: "button", class: className }, label);
+  node.addEventListener("click", () => onClick());
+  return node;
+}
+
+function checkbox(
+  label: string,
+  checked: boolean,
+  onChange: (checked: boolean) => void,
+): HTMLLabelElement {
+  const input = h("input", { type: "checkbox" });
+  input.checked = checked;
+  input.addEventListener("change", () => onChange(input.checked));
+  return h("label", { class: "toggle" }, input, h("span", {}, label));
+}
+
+function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
+  return h(
+    "div",
+    { class: "field" },
+    h("label", { class: "field-label" }, label),
+    control,
+    hint ? h("p", { class: "field-hint" }, hint) : null,
+  );
+}
+
+function pct(value: number, max: number): number {
+  if (max <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((value / max) * 100)));
+}
+
+export class Panel {
+  private kind: PanelKind | null = null;
+  private building: Building | null = null;
+  private state: VillageState | null = null;
+  private setup: SetupStatus | null = null;
+  private repos: RepoOption[] | null = null;
+  private repoError: string | null = null;
+  private includePrivate = false;
+  private busy = false;
+  private tokenInputVisible = false;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly title: HTMLElement,
+    private readonly body: HTMLElement,
+    private readonly hooks: PanelHooks,
+  ) {}
+
+  get isOpen(): boolean {
+    return this.kind !== null;
+  }
+
+  async toggle(kind: PanelKind, building?: Building | null): Promise<void> {
+    if (this.kind === kind && (kind !== "building" || this.building?.repositoryId === building?.repositoryId)) {
+      this.close();
+      return;
+    }
+    await this.open(kind, building);
+  }
+
+  async open(kind: PanelKind, building?: Building | null): Promise<void> {
+    this.kind = kind;
+    this.building = building ?? null;
+    this.root.hidden = false;
+    this.hooks.setOpen(true);
+    await this.reload();
+  }
+
+  close(): void {
+    if (!this.kind) return;
+    this.kind = null;
+    this.building = null;
+    this.root.hidden = true;
+    this.hooks.setOpen(false);
+  }
+
+  /** Re-renders the open panel after the strip state changed. */
+  async refresh(): Promise<void> {
+    if (this.kind) await this.reload();
+  }
+
+  private async reload(): Promise<void> {
+    try {
+      [this.state, this.setup] = await Promise.all([api.getState(), api.setupStatus()]);
+    } catch (error) {
+      this.body.replaceChildren(h("p", { class: "error" }, api.errorMessage(error)));
+      return;
+    }
+    this.render();
+  }
+
+  private render(): void {
+    if (!this.kind || !this.state) return;
+    const state = this.state;
+    const setup = this.setup;
+    const titles: Record<PanelKind, string> = {
+      settings: setup && !setup.onboardingDone ? "はじめに" : "設定",
+      stats: "活動量",
+      building: "建物の記録",
+    };
+    this.title.textContent = titles[this.kind];
+    const children: Child[] = [];
+    if (this.kind === "settings") children.push(this.renderSettings(state, setup));
+    else if (this.kind === "stats") children.push(this.renderStats(state));
+    else if (this.kind === "building") children.push(this.renderBuilding(state));
+    this.body.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  private renderSettings(state: VillageState, setup: SetupStatus | null): HTMLElement {
+    const onboarding = !state.hasToken && !state.demo;
+    const sections: Child[] = [];
+
+    if (onboarding) {
+      sections.push(
+        h(
+          "section",
+          { class: "card intro" },
+          h("h3", {}, "GitHub の活動を村に変える"),
+          h(
+            "p",
+            {},
+            "コミット、マージされたPR、完了したIssue、リリースが村の建物とゴールドになります。データはこのPCの中だけに保存され、外部への送信はありません。",
+          ),
+          h("p", { class: "muted" }, "まずは read:user と repo を読める GitHub トークンを登録してください。"),
+        ),
+      );
+    }
+
+    // Token / account ------------------------------------------------------
+    const accountCard = h("section", { class: "card" }, h("h3", {}, "アカウント"));
+    if (state.account) {
+      accountCard.append(
+        h(
+          "div",
+          { class: "account" },
+          state.account.avatarUrl
+            ? h("img", { class: "avatar", src: state.account.avatarUrl, alt: "", referrerpolicy: "no-referrer" })
+            : h("div", { class: "avatar placeholder" }, "@"),
+          h(
+            "div",
+            {},
+            h("strong", {}, state.account.name ?? state.account.login),
+            h("div", { class: "muted" }, `@${state.account.login}`),
+          ),
+        ),
+      );
+    }
+    if (state.hasToken && !this.tokenInputVisible) {
+      accountCard.append(
+        h(
+          "div",
+          { class: "row" },
+          button("トークンを変更", () => {
+            this.tokenInputVisible = true;
+            this.render();
+          }),
+          button("接続を解除", async () => {
+            if (!confirm("保存したトークンを削除します。村のデータは残ります。")) return;
+            await this.run(async () => {
+              await api.clearToken();
+              this.tokenInputVisible = true;
+              this.hooks.toast("トークンを削除しました");
+            });
+          }),
+        ),
+      );
+    } else {
+      const input = h("input", {
+        type: "password",
+        class: "text-input",
+        placeholder: "ghp_... または github_pat_...",
+        autocomplete: "off",
+        spellcheck: "false",
+      });
+      const connect = button(
+        "接続する",
+        async () => {
+          const token = input.value.trim();
+          if (!token) {
+            this.hooks.toast("トークンを入力してください", "error");
+            return;
+          }
+          await this.run(async () => {
+            await api.saveToken(token);
+            input.value = "";
+            this.tokenInputVisible = false;
+            this.hooks.toast("接続しました");
+            await this.hooks.refresh();
+          });
+        },
+        "button primary",
+      );
+      accountCard.append(
+        field("Personal access token", input, "repo と read:user の権限が必要です。トークンは資格情報ストアに保存します。"),
+        h(
+          "div",
+          { class: "row" },
+          connect,
+          button("トークンの作り方", () => api.openExternal("https://github.com/settings/tokens/new?scopes=repo,read:user&description=Commit%20Village")),
+        ),
+      );
+    }
+
+    if (setup && setup.accounts.length > 1) {
+      const select = h("select", { class: "select" });
+      for (const account of setup.accounts) {
+        const option = h("option", { value: account.login }, `@${account.login}${account.hasToken ? "" : "（トークンなし）"}`);
+        if (account.login === setup.active?.login) option.selected = true;
+        select.append(option);
+      }
+      accountCard.append(
+        field("保存済みアカウント", select),
+        h(
+          "div",
+          { class: "row" },
+          button("このアカウントに切り替え", async () => {
+            await this.run(async () => {
+              await api.switchAccount(select.value);
+              this.hooks.toast("アカウントを切り替えました");
+              await this.hooks.refresh();
+            });
+          }),
+        ),
+      );
+    }
+    sections.push(accountCard);
+
+    // Repositories ---------------------------------------------------------
+    if (state.hasToken) {
+      const repoCard = h("section", { class: "card" }, h("h3", {}, "対象リポジトリ"));
+      repoCard.append(
+        h(
+          "p",
+          { class: "muted" },
+          `${state.sync.selectedRepositories} 件を選択中。未選択のリポジトリは村に反映されません。`,
+        ),
+        h(
+          "div",
+          { class: "row" },
+          checkbox("プライベートも表示", this.includePrivate, (checked) => {
+            this.includePrivate = checked;
+            void this.loadRepos(true);
+          }),
+          button(
+            this.repos ? "再読み込み" : "リポジトリを読み込む",
+            () => void this.loadRepos(false),
+            "button",
+          ),
+        ),
+      );
+      if (this.repoError) repoCard.append(h("p", { class: "error" }, this.repoError));
+      if (this.repos) {
+        if (this.repos.length === 0) {
+          repoCard.append(h("p", { class: "muted" }, "リポジトリが見つかりませんでした。"));
+        } else {
+          const list = h("div", { class: "repo-list" });
+          for (const repo of this.repos) {
+            const box = h("input", { type: "checkbox" });
+            box.checked = repo.selected;
+            box.dataset.repoId = String(repo.id);
+            list.append(
+              h(
+                "label",
+                { class: "repo-row" },
+                box,
+                h(
+                  "span",
+                  { class: "repo-name" },
+                  repo.fullName,
+                  repo.private ? h("span", { class: "badge" }, "private") : null,
+                ),
+                h("span", { class: "repo-lang" }, languageLabel(repo.language)),
+              ),
+            );
+          }
+          repoCard.append(list);
+          repoCard.append(
+            h(
+              "div",
+              { class: "row" },
+              button(
+                "選択を保存",
+                async () => {
+                  const ids = Array.from(list.querySelectorAll<HTMLInputElement>("input[data-repo-id]"))
+                    .filter((input) => input.checked)
+                    .map((input) => Number(input.dataset.repoId));
+                  await this.run(async () => {
+                    await api.setRepositorySelection(ids);
+                    this.hooks.toast("対象リポジトリを保存しました");
+                    await this.hooks.refresh();
+                    await this.reload();
+                  });
+                },
+                "button primary",
+              ),
+            ),
+          );
+        }
+      }
+      sections.push(repoCard);
+    }
+
+    // Display --------------------------------------------------------------
+    const displayCard = h("section", { class: "card" }, h("h3", {}, "表示"));
+    const interval = h("select", { class: "select" });
+    for (const minutes of [5, 15, 30, 60, 120]) {
+      const option = h("option", { value: String(minutes) }, `${minutes} 分ごと`);
+      if (state.settings.syncIntervalMinutes === minutes) option.selected = true;
+      interval.append(option);
+    }
+    interval.addEventListener("change", () => {
+      void this.updateSetting("sync_interval_minutes", interval.value);
+    });
+    displayCard.append(field("自動同期の間隔", interval));
+    displayCard.append(
+      checkbox("常に手前に表示", state.settings.alwaysOnTop, (checked) => void this.updateSetting("always_on_top", checked)),
+      checkbox("マウス操作を透過", state.settings.clickThrough, (checked) => void this.updateSetting("click_through", checked)),
+      checkbox("アニメーション", state.settings.animations, (checked) => void this.updateSetting("animations", checked)),
+      checkbox("低電力モード", state.settings.lowPower, (checked) => void this.updateSetting("low_power", checked)),
+      checkbox("プライベートリポジトリ名を隠す", state.settings.maskPrivate, (checked) => void this.updateSetting("mask_private", checked)),
+    );
+    sections.push(displayCard);
+
+    // Decorations ----------------------------------------------------------
+    if (state.catalog.length > 0) {
+      const decorations = h("div", { class: "deco-grid" });
+      for (const item of state.catalog) decorations.append(this.decorationButton(item, state));
+      sections.push(
+        h("section", { class: "card" }, h("h3", {}, "装飾"), h("p", { class: "muted" }, "ゴールドで村に飾りを追加できます。"), decorations),
+      );
+    }
+
+    // Demo / data ----------------------------------------------------------
+    const dataCard = h("section", { class: "card" }, h("h3", {}, "データ"));
+    dataCard.append(
+      checkbox("デモモード", state.settings.demoMode, async (checked) => {
+        await this.run(async () => {
+          await api.setDemoMode(checked);
+          this.hooks.toast(checked ? "デモ村を表示しています" : "実データに戻しました");
+          await this.hooks.refresh();
+          await this.reload();
+        });
+      }),
+      h(
+        "p",
+        { class: "field-hint" },
+        "デモは架空のアカウントで動きます。実データとは分離され、解除すると元の村に戻ります。",
+      ),
+      h(
+        "div",
+        { class: "row" },
+        button(
+          "ローカルデータを削除",
+          async () => {
+            if (!confirm("村・ゴールド・同期履歴を削除します。トークンも削除されます。元に戻せません。")) return;
+            await this.run(async () => {
+              await api.deleteLocalData();
+              this.hooks.toast("ローカルデータを削除しました");
+              await this.hooks.refresh();
+              await this.reload();
+            });
+          },
+          "button danger",
+        ),
+      ),
+    );
+    sections.push(dataCard);
+
+    // Sync status ----------------------------------------------------------
+    const sync = state.sync;
+    const syncCard = h("section", { class: "card" }, h("h3", {}, "同期"));
+    syncCard.append(
+      h(
+        "dl",
+        { class: "facts" },
+        h("dt", {}, "最終成功"),
+        h("dd", {}, sync.lastSuccessAt ? relativeTime(sync.lastSuccessAt) : "まだ同期していません"),
+        h("dt", {}, "選択中"),
+        h("dd", {}, `${sync.selectedRepositories} / ${sync.availableRepositories} リポジトリ`),
+        h("dt", {}, "レート制限"),
+        h("dd", {}, sync.rateRemaining === null ? "未取得" : `残り ${sync.rateRemaining} 回`),
+      ),
+    );
+    if (sync.lastError) syncCard.append(h("p", { class: "error" }, sync.lastError));
+    syncCard.append(
+      h(
+        "div",
+        { class: "row" },
+        button("今すぐ同期", async () => {
+          await this.run(async () => {
+            const report = await api.syncNow();
+            this.hooks.toast(
+              report.errors.length > 0
+                ? `同期完了（${report.errors.length} 件の警告）`
+                : `+${formatGold(report.gold)} ゴールド`,
+            );
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        }, "button primary"),
+      ),
+    );
+    sections.push(syncCard);
+
+    sections.push(
+      h(
+        "p",
+        { class: "about muted" },
+        "Commit Village 0.1.0 — MIT License。GitHub の公式アプリではありません。",
+      ),
+    );
+
+    return h("div", { class: "stack" }, ...sections);
+  }
+
+  private decorationButton(item: Decoration, state: VillageState): HTMLElement {
+    if (item.owned) {
+      return h("div", { class: "deco owned" }, h("strong", {}, item.name), h("span", { class: "muted" }, "設置済み"));
+    }
+    return h(
+      "div",
+      { class: "deco" },
+      h("strong", {}, item.name),
+      h("span", { class: "muted" }, item.description),
+      button(
+        `${formatGold(item.cost)} G`,
+        async () => {
+          await this.run(async () => {
+            try {
+              await api.buyDecoration(item.id);
+              this.hooks.toast(`${item.name} を設置しました`);
+              await this.hooks.refresh();
+              await this.reload();
+            } catch (error) {
+              this.hooks.toast(api.errorMessage(error), "error");
+            }
+          });
+        },
+        state.wallet.gold >= item.cost ? "button small" : "button small disabled",
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ stats
+
+  private renderStats(state: VillageState): HTMLElement {
+    const stats = state.stats;
+    const days = this.lastSevenDays(state);
+    const max = Math.max(1, ...days.map((day) => day.count));
+    const chart = h("div", { class: "chart" });
+    for (const day of days) {
+      chart.append(
+        h(
+          "div",
+          { class: "chart-col", title: `${day.label}: ${day.count} コミット` },
+          h("span", { class: "chart-value" }, day.count > 0 ? String(day.count) : ""),
+          h("div", { class: "chart-bar", style: `height:${Math.max(4, pct(day.count, max))}%` }),
+          h("span", { class: "chart-label" }, day.label),
+        ),
+      );
+    }
+
+    const wallet = state.wallet;
+    return h(
+      "div",
+      { class: "stack" },
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "ゴールド"),
+        h("p", { class: "big" }, `${formatGold(wallet.gold)} G`),
+        h("p", { class: "muted" }, `生産 ${formatRate(wallet.perHour)}`),
+      ),
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "直近7日"),
+        chart,
+        h(
+          "div",
+          { class: "periods" },
+          this.period("今日", stats.today),
+          this.period("7日", stats.week),
+          this.period("30日", stats.month),
+          this.period("累計", stats.total),
+        ),
+      ),
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "イベント"),
+        h(
+          "dl",
+          { class: "facts" },
+          h("dt", {}, "PR マージ"),
+          h("dd", {}, String(stats.prMerges)),
+          h("dt", {}, "Issue 完了"),
+          h("dd", {}, String(stats.issuesClosed)),
+          h("dt", {}, "リリース"),
+          h("dd", {}, String(stats.releases)),
+          h("dt", {}, "活動リポジトリ"),
+          h("dd", {}, String(stats.activeRepos)),
+          h("dt", {}, "建物"),
+          h("dd", {}, String(state.totals.buildings)),
+        ),
+      ),
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "同期"),
+        h(
+          "dl",
+          { class: "facts" },
+          h("dt", {}, "最終成功"),
+          h("dd", {}, state.sync.lastSuccessAt ? relativeTime(state.sync.lastSuccessAt) : "未同期"),
+          h("dt", {}, "登録コミット"),
+          h("dd", {}, String(state.totals.commitsSeen)),
+          h("dt", {}, "報酬対象"),
+          h("dd", {}, String(state.totals.commitsRewarded)),
+          h("dt", {}, "イベント"),
+          h("dd", {}, String(state.totals.events)),
+        ),
+      ),
+    );
+  }
+
+  private period(label: string, value: number): HTMLElement {
+    return h("div", { class: "period" }, h("strong", {}, String(value)), h("span", {}, label));
+  }
+
+  private lastSevenDays(state: VillageState): { label: string; count: number }[] {
+    const map = new Map(state.stats.days.map((day) => [day.date, day.count]));
+    const result: { label: string; count: number }[] = [];
+    const now = new Date();
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      result.push({
+        label: `${date.getMonth() + 1}/${date.getDate()}`,
+        count: map.get(key) ?? 0,
+      });
+    }
+    return result;
+  }
+
+  // --------------------------------------------------------------- building
+
+  private renderBuilding(state: VillageState): HTMLElement {
+    const building = this.building;
+    if (!building) return h("p", { class: "muted" }, "建物を選択してください。");
+    const levelSpan = building.nextLevelAt - building.rewardedCommits;
+    return h(
+      "div",
+      { class: "stack" },
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, building.name),
+        h("p", { class: "muted" }, `${building.owner} / ${languageLabel(building.language)}`),
+        h(
+          "div",
+          { class: "level" },
+          h("span", { class: "level-badge" }, `Lv ${building.level}`),
+          h("div", { class: "progress" }, h("div", { class: "progress-fill", style: `width:${Math.round(levelProgress(building.level, building.rewardedCommits) * 100)}%` })),
+        ),
+        h(
+          "p",
+          { class: "muted" },
+          `次のレベルまで ${Math.max(0, levelSpan)} コミット（累計 ${building.rewardedCommits} / ${building.nextLevelAt}）`,
+        ),
+        h(
+          "dl",
+          { class: "facts" },
+          h("dt", {}, "報酬対象コミット"),
+          h("dd", {}, String(building.rewardedCommits)),
+          h("dt", {}, "取得コミット"),
+          h("dd", {}, String(building.totalCommits)),
+          h("dt", {}, "最終活動"),
+          h("dd", {}, building.lastActivityAt ? relativeTime(building.lastActivityAt) : "—"),
+          h("dt", {}, "公開範囲"),
+          h("dd", {}, building.private ? "プライベート" : "公開"),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          building.htmlUrl
+            ? button("GitHub で開く", () => api.openExternal(building.htmlUrl as string))
+            : null,
+          button("活動量を見る", () => void this.open("stats")),
+        ),
+      ),
+      h(
+        "p",
+        { class: "about muted" },
+        `村全体: ${state.totals.buildings} 棟 / ${formatGold(state.wallet.gold)} G`,
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ utils
+
+  private async updateSetting(key: string, value: string | boolean): Promise<void> {
+    await this.run(async () => {
+      const next = await api.updateSettings({ [key]: typeof value === "boolean" ? String(value) : value });
+      this.state = next;
+      this.hooks.toast("設定を保存しました");
+      await this.hooks.refresh();
+    });
+  }
+
+  private async loadRepos(force: boolean): Promise<void> {
+    this.repoError = null;
+    this.repos = null;
+    this.render();
+    try {
+      this.repos = await api.listRepositories(this.includePrivate, force);
+    } catch (error) {
+      this.repoError = api.errorMessage(error);
+    }
+    this.render();
+  }
+
+  private async run(task: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.root.classList.add("busy");
+    try {
+      await task();
+    } catch (error) {
+      this.hooks.toast(api.errorMessage(error), "error");
+    } finally {
+      this.busy = false;
+      this.root.classList.remove("busy");
+    }
+  }
+
+  /** Repaints after a sync or tick without refetching the repository list. */
+  applyState(state: VillageState): void {
+    this.state = state;
+    if (this.kind) this.render();
+  }
+}

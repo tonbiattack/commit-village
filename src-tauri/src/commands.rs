@@ -1,0 +1,749 @@
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+use crate::db;
+use crate::demo;
+use crate::error::{AppError, AppResult};
+use crate::game;
+use crate::github::{GitHubApi, GitHubHttp, RateLimit};
+use crate::panel;
+use crate::secrets;
+use crate::settings::Settings;
+use crate::sync::{self, SyncOptions, SyncReport};
+use crate::views::{self, AccountView, PublicSettings, RuntimeSync, VillageState};
+
+pub struct AppState {
+    pub db: Mutex<Connection>,
+    pub demo: Mutex<Option<Connection>>,
+    pub syncing: std::sync::atomic::AtomicBool,
+    pub panel_open: std::sync::atomic::AtomicBool,
+    pub rate: Mutex<Option<RateLimit>>,
+}
+
+impl AppState {
+    pub fn new(conn: Connection) -> Self {
+        Self {
+            db: Mutex::new(conn),
+            demo: Mutex::new(None),
+            syncing: std::sync::atomic::AtomicBool::new(false),
+            panel_open: std::sync::atomic::AtomicBool::new(false),
+            rate: Mutex::new(None),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn main_window(app: &AppHandle) -> AppResult<WebviewWindow> {
+    app.get_webview_window("main")
+        .ok_or_else(|| AppError::msg("メインウィンドウが見つかりません"))
+}
+
+fn notify(app: &AppHandle) {
+    let _ = app.emit("state-changed", ());
+}
+
+async fn blocking<T, F>(app: AppHandle, task: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(AppHandle) -> AppResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || task(app))
+        .await
+        .map_err(|error| AppError::msg(format!("バックグラウンド処理に失敗しました: {error}")))?
+}
+
+fn active_account(conn: &Connection) -> AppResult<Option<String>> {
+    Ok(db::get_setting(conn, "active_account")?.filter(|value| !value.trim().is_empty()))
+}
+
+fn is_demo(conn: &Connection) -> AppResult<bool> {
+    Ok(Settings::load(conn)?.bool("demo_mode"))
+}
+
+fn runtime(state: &AppState) -> RuntimeSync {
+    RuntimeSync {
+        running: state.syncing.load(Ordering::SeqCst),
+        rate: *lock(&state.rate),
+    }
+}
+
+fn ensure_demo_connection(state: &AppState) -> AppResult<()> {
+    let mut guard = lock(&state.demo);
+    if guard.is_none() {
+        *guard = Some(demo::connection()?);
+    }
+    Ok(())
+}
+
+fn collect_state_inner(state: &AppState) -> AppResult<VillageState> {
+    let runtime = runtime(state);
+    let (demo_mode, account) = {
+        let conn = lock(&state.db);
+        (is_demo(&conn)?, active_account(&conn)?)
+    };
+
+    if demo_mode {
+        ensure_demo_connection(state)?;
+        let guard = lock(&state.demo);
+        let conn = guard.as_ref().expect("demo connection");
+        game::tick_production(conn, "demo", crate::now_ts())?;
+        let built = views::build_state(conn, "demo", true, false, &runtime);
+        return built;
+    }
+
+    let conn = lock(&state.db);
+    match account {
+        Some(account) => {
+            game::tick_production(&conn, &account, crate::now_ts())?;
+            let has_token = secrets::exists(&account);
+            views::build_state(&conn, &account, false, has_token, &runtime)
+        }
+        None => views::empty_state(&conn, false, false, &runtime),
+    }
+}
+
+#[tauri::command]
+pub async fn get_state(app: AppHandle) -> AppResult<VillageState> {
+    blocking(app, |app| collect_state_inner(&app.state::<AppState>())).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRow {
+    pub login: String,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub has_token: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupStatus {
+    pub demo: bool,
+    pub onboarding_done: bool,
+    pub active: Option<AccountRow>,
+    pub accounts: Vec<AccountRow>,
+    pub has_token: bool,
+}
+
+fn accounts_with_tokens(conn: &Connection) -> AppResult<Vec<AccountRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT login, name, avatar_url FROM accounts ORDER BY created_at ASC, login ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let login: String = row.get(0)?;
+        Ok(AccountRow {
+            login,
+            name: row.get(1)?,
+            avatar_url: row.get(2)?,
+            has_token: false,
+        })
+    })?;
+    let mut accounts = Vec::new();
+    for row in rows {
+        let mut row = row?;
+        row.has_token = secrets::exists(&row.login);
+        accounts.push(row);
+    }
+    Ok(accounts)
+}
+
+fn setup_status_inner(state: &AppState) -> AppResult<SetupStatus> {
+    let conn = lock(&state.db);
+    let settings = Settings::load(&conn)?;
+    let active_login = active_account(&conn)?;
+    let accounts = accounts_with_tokens(&conn)?;
+    let active = active_login.as_ref().and_then(|login| {
+        accounts
+            .iter()
+            .find(|account| &account.login == login)
+            .cloned()
+    });
+    let has_token = active
+        .as_ref()
+        .map(|account| account.has_token)
+        .unwrap_or(false);
+    Ok(SetupStatus {
+        demo: settings.bool("demo_mode"),
+        onboarding_done: settings.bool("onboarding_done"),
+        active,
+        accounts,
+        has_token,
+    })
+}
+
+#[tauri::command]
+pub fn setup_status(app: AppHandle) -> AppResult<SetupStatus> {
+    setup_status_inner(&app.state::<AppState>())
+}
+
+#[tauri::command]
+pub async fn save_token(app: AppHandle, token: String) -> AppResult<VillageState> {
+    blocking(app, move |app| save_token_inner(&app, token)).await
+}
+
+fn save_token_inner(app: &AppHandle, token: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    let token = token.trim().to_string();
+    if token.len() < 20 || token.chars().any(char::is_whitespace) {
+        return Err(AppError::msg(
+            "トークンの形式が正しくありません。repo と read:user を読めるトークンを貼り付けてください。",
+        ));
+    }
+
+    let api = GitHubHttp::new(token.clone())?;
+    let viewer = api.viewer()?;
+
+    {
+        let conn = lock(&state.db);
+        db::ensure_account(
+            &conn,
+            &viewer.login,
+            viewer.name.as_deref(),
+            viewer.avatar_url.as_deref(),
+        )?;
+        db::set_setting(&conn, "active_account", &viewer.login)?;
+        db::set_setting(&conn, "demo_mode", "false")?;
+        db::set_setting(&conn, "onboarding_done", "true")?;
+        db::set_setting(&conn, "last_sync_at", "0")?;
+        db::set_setting(&conn, "last_sync_error", "")?;
+    }
+    secrets::store(&viewer.login, &token)?;
+
+    notify(app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn clear_token(app: AppHandle) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    let account = active_account(&conn)?;
+    drop(conn);
+    if let Some(account) = account {
+        secrets::delete(&account)?;
+    }
+    let conn = lock(&state.db);
+    db::set_setting(&conn, "last_sync_error", "")?;
+    drop(conn);
+    notify(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn switch_account(app: AppHandle, login: String) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    {
+        let conn = lock(&state.db);
+        let exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE login = ?1",
+            params![login],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Err(AppError::msg("そのアカウントは保存されていません"));
+        }
+        db::set_setting(&conn, "active_account", &login)?;
+        db::set_setting(&conn, "demo_mode", "false")?;
+        db::set_setting(&conn, "last_sync_at", "0")?;
+        db::set_setting(&conn, "last_sync_error", "")?;
+    }
+    *lock(&state.rate) = None;
+    notify(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_local_data(app: AppHandle) -> AppResult<()> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let logins = {
+            let conn = lock(&state.db);
+            let mut stmt = conn.prepare("SELECT login FROM accounts")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for login in logins {
+            let _ = secrets::delete(&login);
+        }
+        {
+            let conn = lock(&state.db);
+            db::reset_all(&conn)?;
+        }
+        *lock(&state.demo) = None;
+        *lock(&state.rate) = None;
+        notify(&app);
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoOption {
+    pub id: i64,
+    pub owner: String,
+    pub name: String,
+    pub full_name: String,
+    pub private: bool,
+    pub language: Option<String>,
+    pub pushed_at: Option<i64>,
+    pub selected: bool,
+    pub available: bool,
+}
+
+#[tauri::command]
+pub async fn list_repositories(
+    app: AppHandle,
+    include_private: bool,
+    refresh: bool,
+) -> AppResult<Vec<RepoOption>> {
+    blocking(app, move |app| {
+        list_repositories_inner(&app, include_private, refresh)
+    })
+    .await
+}
+
+fn list_repositories_inner(
+    app: &AppHandle,
+    include_private: bool,
+    refresh: bool,
+) -> AppResult<Vec<RepoOption>> {
+    let state = app.state::<AppState>();
+    let (account, token) = {
+        let conn = lock(&state.db);
+        let account = active_account(&conn)?
+            .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+        let token = secrets::load(&account)?.ok_or_else(|| {
+            AppError::msg("トークンが保存されていません。設定からやり直してください")
+        })?;
+        (account, token)
+    };
+
+    if refresh {
+        let api = GitHubHttp::new(token)?;
+        let mut repos = api.list_repos()?;
+        if !include_private {
+            repos.retain(|repo| !repo.private);
+        }
+        let conn = lock(&state.db);
+        sync::upsert_repositories(&conn, &account, &repos, crate::now_ts())?;
+    }
+
+    let conn = lock(&state.db);
+    let mut stmt = conn.prepare(
+        "SELECT id, owner, name, full_name, private, language, pushed_at, selected, available
+         FROM repositories WHERE account_id = ?1
+         ORDER BY selected DESC, COALESCE(pushed_at, 0) DESC, full_name ASC",
+    )?;
+    let rows = stmt.query_map(params![account], |row| {
+        Ok(RepoOption {
+            id: row.get(0)?,
+            owner: row.get(1)?,
+            name: row.get(2)?,
+            full_name: row.get(3)?,
+            private: row.get::<_, i64>(4)? == 1,
+            language: row.get(5)?,
+            pushed_at: row.get(6)?,
+            selected: row.get::<_, i64>(7)? == 1,
+            available: row.get::<_, i64>(8)? == 1,
+        })
+    })?;
+    let mut result = Vec::new();
+    for row in rows {
+        result.push(row?);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn set_repository_selection(app: AppHandle, ids: Vec<i64>) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    {
+        let conn = lock(&state.db);
+        let account = active_account(&conn)?
+            .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE repositories SET selected = 0 WHERE account_id = ?1",
+            params![account],
+        )?;
+        for id in ids {
+            let changed = tx.execute(
+                "UPDATE repositories SET selected = 1 WHERE id = ?1 AND account_id = ?2",
+                params![id, account],
+            )?;
+            if changed == 0 {
+                continue;
+            }
+            let language: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT language FROM repositories WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            game::ensure_building(&tx, id, language.flatten().as_deref())?;
+        }
+        tx.commit()?;
+    }
+    notify(&app);
+    Ok(())
+}
+
+pub fn click_through_enabled(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    Settings::load(&conn)
+        .map(|settings| settings.bool("click_through"))
+        .unwrap_or(false)
+}
+
+pub(crate) fn set_click_through_value(app: &AppHandle, enabled: bool) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let window = main_window(app)?;
+    window.set_ignore_cursor_events(enabled)?;
+    {
+        let conn = lock(&state.db);
+        db::set_setting(
+            &conn,
+            "click_through",
+            if enabled { "true" } else { "false" },
+        )?;
+    }
+    notify(app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_click_through(app: AppHandle, enabled: bool) -> AppResult<()> {
+    set_click_through_value(&app, enabled)
+}
+
+#[tauri::command]
+pub fn set_panel_open(app: AppHandle, open: bool) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    state.panel_open.store(open, Ordering::SeqCst);
+    let window = main_window(&app)?;
+    let conn = lock(&state.db);
+    let strip = panel::clamp_strip_height(Settings::load(&conn)?.i64("window_height") as f64);
+    drop(conn);
+    if open {
+        panel::open_panel(&window, strip)?;
+    } else {
+        panel::close_panel(&window, strip)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_window_height(app: AppHandle, height: i64) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let height = panel::clamp_strip_height(height as f64);
+    {
+        let conn = lock(&state.db);
+        db::set_setting(&conn, "window_height", &(height as i64).to_string())?;
+    }
+    if !state.panel_open.load(Ordering::SeqCst) {
+        let window = main_window(&app)?;
+        panel::place_bottom(&window, height)?;
+    }
+    notify(&app);
+    Ok(())
+}
+
+fn json_scalar(value: &Value) -> AppResult<String> {
+    match value {
+        Value::String(text) => Ok(text.clone()),
+        Value::Bool(flag) => Ok(flag.to_string()),
+        Value::Number(number) => Ok(number.to_string()),
+        _ => Err(AppError::msg("設定値の形式が不正です")),
+    }
+}
+
+#[tauri::command]
+pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    let object = patch
+        .as_object()
+        .ok_or_else(|| AppError::msg("設定の形式が不正です"))?;
+
+    for (key, value) in object {
+        match key.as_str() {
+            "demo_mode" => {
+                let enabled = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::msg("デモ設定の形式が不正です"))?;
+                set_demo_mode_value(&app, enabled)?;
+            }
+            "click_through" => {
+                let enabled = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::msg("クリック設定の形式が不正です"))?;
+                set_click_through_value(&app, enabled)?;
+            }
+            _ => {
+                let text = json_scalar(value)?;
+                let applied = {
+                    let conn = lock(&state.db);
+                    Settings::apply(&conn, key, &text)?
+                };
+                if !applied {
+                    return Err(AppError::msg(format!("変更できない設定です: {key}")));
+                }
+                if key == "always_on_top" {
+                    let enabled = text == "true";
+                    main_window(&app)?.set_always_on_top(enabled)?;
+                }
+                if key == "window_height" && !state.panel_open.load(Ordering::SeqCst) {
+                    let height = text.parse::<f64>().unwrap_or(panel::DEFAULT_STRIP_HEIGHT);
+                    panel::place_bottom(&main_window(&app)?, height)?;
+                }
+            }
+        }
+    }
+
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+pub fn set_demo_mode_value(app: &AppHandle, enabled: bool) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    if enabled {
+        ensure_demo_connection(&state)?;
+        let conn = lock(&state.db);
+        db::set_setting(&conn, "demo_mode", "true")?;
+        db::set_setting(&conn, "onboarding_done", "true")?;
+    } else {
+        let conn = lock(&state.db);
+        let account = active_account(&conn)?;
+        let can_leave = match account {
+            Some(account) => secrets::exists(&account),
+            None => false,
+        };
+        if !can_leave {
+            return Err(AppError::msg(
+                "デモを終了するには、先にGitHubトークンを設定してください",
+            ));
+        }
+        db::set_setting(&conn, "demo_mode", "false")?;
+    }
+    notify(app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_demo_mode(app: AppHandle, enabled: bool) -> AppResult<()> {
+    set_demo_mode_value(&app, enabled)
+}
+
+#[tauri::command]
+pub fn buy_decoration(app: AppHandle, id: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    {
+        let conn = lock(&state.db);
+        let demo_mode = is_demo(&conn)?;
+        drop(conn);
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            game::buy_decoration(conn, "demo", &id, crate::now_ts())?;
+        } else {
+            let conn = lock(&state.db);
+            let account = active_account(&conn)?
+                .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+            game::buy_decoration(&conn, &account, &id, crate::now_ts())?;
+        }
+    }
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+pub(crate) fn run_sync(app: &AppHandle) -> AppResult<SyncReport> {
+    let state = app.state::<AppState>();
+    if state.syncing.swap(true, Ordering::SeqCst) {
+        return Err(AppError::msg("同期はすでに実行中です"));
+    }
+    let _guard = SyncGuard { state: &state };
+    let _ = app.emit("sync-started", ());
+
+    let result = run_sync_inner(app, &state);
+
+    match &result {
+        Ok(report) => {
+            {
+                let conn = lock(&state.db);
+                let _ = db::set_setting(&conn, "last_sync_error", "");
+            }
+            let _ = app.emit("sync-finished", report.clone());
+        }
+        Err(error) => {
+            let message = error.to_string();
+            {
+                let conn = lock(&state.db);
+                let _ = db::set_setting(&conn, "last_sync_error", &message);
+                let _ = db::set_setting(&conn, "last_sync_error_at", &crate::now_ts().to_string());
+            }
+            let _ = app.emit("sync-failed", message);
+        }
+    }
+    let _ = app.emit("state-changed", ());
+    result
+}
+
+struct SyncGuard<'a> {
+    state: &'a AppState,
+}
+
+impl Drop for SyncGuard<'_> {
+    fn drop(&mut self) {
+        self.state.syncing.store(false, Ordering::SeqCst);
+    }
+}
+
+fn run_sync_inner(app: &AppHandle, state: &AppState) -> AppResult<SyncReport> {
+    let account = {
+        let conn = lock(&state.db);
+        if is_demo(&conn)? {
+            return Err(AppError::msg(
+                "デモモードでは同期できません。トークンを設定すると実際のリポジトリを同期します。",
+            ));
+        }
+        active_account(&conn)?
+            .ok_or_else(|| AppError::msg("GitHubアカウントが設定されていません"))?
+    };
+    let token = secrets::load(&account)?
+        .ok_or_else(|| AppError::msg("トークンが保存されていません。設定からやり直してください"))?;
+    let api = GitHubHttp::new(token)?;
+
+    let now = crate::now_ts();
+    let report = {
+        let conn = lock(&state.db);
+        let opts = SyncOptions::from_settings(&Settings::load(&conn)?);
+        let report = sync::sync_account(&conn, &api, &account, &opts, now)?;
+        game::tick_production(&conn, &account, now)?;
+        db::set_setting(&conn, "last_sync_error", "")?;
+        report
+    };
+    if let Some(rate) = api.rate_limit() {
+        *lock(&state.rate) = Some(rate);
+    }
+    let _ = app.emit("sync-progress", report.summary());
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn sync_now(app: AppHandle) -> AppResult<SyncReport> {
+    blocking(app, |app| run_sync(&app)).await
+}
+
+#[tauri::command]
+pub fn public_settings(app: AppHandle) -> AppResult<PublicSettings> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    Ok(views::public_settings(&Settings::load(&conn)?))
+}
+
+#[tauri::command]
+pub fn active_account_view(app: AppHandle) -> AppResult<Option<AccountView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    let Some(login) = active_account(&conn)? else {
+        return Ok(None);
+    };
+    Ok(conn
+        .query_row(
+            "SELECT login, name, avatar_url FROM accounts WHERE login = ?1",
+            params![login],
+            |row| {
+                Ok(AccountView {
+                    login: row.get(0)?,
+                    name: row.get(1)?,
+                    avatar_url: row.get(2)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Shows the main window once the first paint is ready. The window starts
+/// hidden so Windows never flashes an empty white strip at login.
+#[tauri::command]
+pub fn show_window(app: AppHandle) -> AppResult<()> {
+    let window = main_window(&app)?;
+    position_window(&app)?;
+    window.show()?;
+    Ok(())
+}
+
+/// Checks and saves the bottom anchor. Called from the setup path so the first
+/// paint already sits on the taskbar edge instead of a default screen corner.
+pub fn position_window(app: &AppHandle) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let strip = {
+        let conn = lock(&state.db);
+        panel::clamp_strip_height(Settings::load(&conn)?.i64("window_height") as f64)
+    };
+    let window = main_window(app)?;
+    panel::place_bottom(&window, strip)?;
+    Ok(())
+}
+
+/// Runs the periodic sync without blocking the UI thread. The first sync after
+/// launch happens quickly; failures back off for five minutes instead of
+/// hammering the API every thirty seconds.
+pub fn spawn_scheduler(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        loop {
+            if let Err(error) = scheduler_tick(&app) {
+                eprintln!("同期スケジューラ: {error}");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    });
+}
+
+fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    if state.syncing.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let (demo_mode, account, interval, last_sync, last_error_at) = {
+        let conn = lock(&state.db);
+        let settings = Settings::load(&conn)?;
+        (
+            settings.bool("demo_mode"),
+            active_account(&conn)?,
+            settings.i64("sync_interval_minutes").clamp(1, 1440),
+            settings.i64("last_sync_at"),
+            settings.i64("last_sync_error_at"),
+        )
+    };
+    let Some(account) = account else {
+        return Ok(());
+    };
+    if demo_mode || !secrets::exists(&account) {
+        return Ok(());
+    }
+    let now = crate::now_ts();
+    if last_sync > 0 && now - last_sync < interval * 60 {
+        return Ok(());
+    }
+    if last_sync == 0 && last_error_at > 0 && now - last_error_at < 300 {
+        return Ok(());
+    }
+    let _ = run_sync(app);
+    Ok(())
+}

@@ -1,0 +1,79 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+
+import type {
+  Account,
+  PublicSettings,
+  RepoOption,
+  SetupStatus,
+  SyncReport,
+  VillageState,
+} from './types';
+
+export const getState = () => invoke<VillageState>('get_state');
+export const setupStatus = () => invoke<SetupStatus>('setup_status');
+export const saveToken = (token: string) => invoke<VillageState>('save_token', { token });
+export const clearToken = () => invoke<void>('clear_token');
+export const switchAccount = (login: string) => invoke<void>('switch_account', { login });
+export const deleteLocalData = () => invoke<void>('delete_local_data');
+export const listRepositories = (includePrivate: boolean, refresh: boolean) =>
+  invoke<RepoOption[]>('list_repositories', { includePrivate, refresh });
+export const setRepositorySelection = (ids: number[]) =>
+  invoke<void>('set_repository_selection', { ids });
+export const syncNow = () => invoke<SyncReport>('sync_now');
+export const setPanelOpen = (open: boolean) => invoke<void>('set_panel_open', { open });
+export const setWindowHeight = (height: number) =>
+  invoke<void>('set_window_height', { height });
+export const updateSettings = (patch: Partial<PublicSettings>) =>
+  invoke<VillageState>('update_settings', { patch });
+export const setDemoMode = (enabled: boolean) =>
+  invoke<void>('set_demo_mode', { enabled });
+export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
+export const publicSettings = () => invoke<PublicSettings>('public_settings');
+export const activeAccount = () => invoke<Account | null>('active_account_view');
+export const showWindow = () => invoke<void>('show_window');
+export const hideWindow = () => getCurrentWindow().hide();
+
+export function onEvent<T>(name: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(name, (event) => handler(event.payload));
+}
+
+export function errorMessage(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  return '不明なエラーが発生しました';
+}
+
+export async function openExternal(url: string): Promise<void> {
+  const { openUrl } = await import('@tauri-apps/plugin-opener');
+  await openUrl(url);
+}
+
+export const api = {
+  getState,
+  setupStatus,
+  saveToken,
+  clearToken,
+  switchAccount,
+  deleteLocalData,
+  listRepositories,
+  setRepositorySelection,
+  syncNow,
+  setPanelOpen,
+  setWindowHeight,
+  updateSettings,
+  setDemoMode,
+  buyDecoration,
+  publicSettings,
+  activeAccount,
+  showWindow,
+  hideWindow,
+  openExternal,
+  errorMessage,
+  onEvent,
+};

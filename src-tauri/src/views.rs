@@ -1,0 +1,482 @@
+use std::collections::BTreeMap;
+
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+
+use crate::db;
+use crate::error::AppResult;
+use crate::game::{self, next_threshold};
+use crate::github::RateLimit;
+use crate::settings::Settings;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    pub login: String,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildingView {
+    pub repository_id: i64,
+    pub owner: String,
+    pub name: String,
+    pub full_name: String,
+    pub language: Option<String>,
+    pub level: i64,
+    pub rewarded_commits: i64,
+    pub total_commits: i64,
+    pub last_activity_at: Option<i64>,
+    pub html_url: Option<String>,
+    pub private: bool,
+    pub next_level_at: i64,
+    pub to_next_level: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletView {
+    pub gold: i64,
+    pub per_hour: f64,
+    pub last_tick_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayView {
+    pub date: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsView {
+    pub days: Vec<DayView>,
+    pub today: i64,
+    pub week: i64,
+    pub month: i64,
+    pub total: i64,
+    pub pr_merges: i64,
+    pub issues_closed: i64,
+    pub releases: i64,
+    pub active_repos: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotalsView {
+    pub commits_seen: i64,
+    pub commits_rewarded: i64,
+    pub buildings: i64,
+    pub events: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncView {
+    pub running: bool,
+    pub last_success_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub rate_remaining: Option<i64>,
+    pub rate_reset_at: Option<i64>,
+    pub selected_repositories: i64,
+    pub available_repositories: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicSettings {
+    pub sync_interval_minutes: i64,
+    pub include_branches: bool,
+    pub max_repos_per_run: i64,
+    pub click_through: bool,
+    pub always_on_top: bool,
+    pub animations: bool,
+    pub low_power: bool,
+    pub mask_private: bool,
+    pub demo_mode: bool,
+    pub onboarding_done: bool,
+    pub sound: bool,
+    pub window_height: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecorationView {
+    pub id: String,
+    pub name: String,
+    pub cost: i64,
+    pub description: String,
+    pub owned: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VillageState {
+    pub account: Option<AccountView>,
+    pub demo: bool,
+    pub has_token: bool,
+    pub buildings: Vec<BuildingView>,
+    pub wallet: WalletView,
+    pub stats: StatsView,
+    pub totals: TotalsView,
+    pub sync: SyncView,
+    pub settings: PublicSettings,
+    pub decorations: Vec<String>,
+    pub catalog: Vec<DecorationView>,
+    pub generated_at: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeSync {
+    pub running: bool,
+    pub rate: Option<RateLimit>,
+}
+
+pub fn public_settings(settings: &Settings) -> PublicSettings {
+    PublicSettings {
+        sync_interval_minutes: settings.i64("sync_interval_minutes"),
+        include_branches: settings.bool("include_branches"),
+        max_repos_per_run: settings.i64("max_repos_per_run"),
+        click_through: settings.bool("click_through"),
+        always_on_top: settings.bool("always_on_top"),
+        animations: settings.bool("animations"),
+        low_power: settings.bool("low_power"),
+        mask_private: settings.bool("mask_private"),
+        demo_mode: settings.bool("demo_mode"),
+        onboarding_done: settings.bool("onboarding_done"),
+        sound: settings.bool("sound"),
+        window_height: settings.i64("window_height"),
+    }
+}
+
+pub fn build_state(
+    conn: &Connection,
+    account_id: &str,
+    demo: bool,
+    has_token: bool,
+    runtime: &RuntimeSync,
+) -> AppResult<VillageState> {
+    let settings = Settings::load(conn)?;
+    let mask_private = settings.bool("mask_private");
+    let now = crate::now_ts();
+
+    let account = conn
+        .query_row(
+            "SELECT login, name, avatar_url FROM accounts WHERE id = ?1",
+            params![account_id],
+            |row| {
+                Ok(AccountView {
+                    login: row.get(0)?,
+                    name: row.get(1)?,
+                    avatar_url: row.get(2)?,
+                })
+            },
+        )
+        .optional()?;
+
+    let mut stmt = conn.prepare(
+        "SELECT b.repository_id, r.owner, r.name, r.full_name, b.language, b.level,
+                b.rewarded_commits,
+                (SELECT COUNT(*) FROM commits c WHERE c.repository_id = r.id),
+                (SELECT MAX(e.occurred_at) FROM activity_events e WHERE e.repository_id = r.id),
+                r.html_url, r.private,
+                b.last_growth_at
+         FROM buildings b
+         JOIN repositories r ON r.id = b.repository_id
+         WHERE r.account_id = ?1 AND r.selected = 1
+         ORDER BY b.level DESC, r.full_name ASC",
+    )?;
+    let rows = stmt.query_map(params![account_id], |row| {
+        let private: i64 = row.get(10)?;
+        let masked = private == 1 && mask_private;
+        let owner: String = row.get(1)?;
+        let name: String = row.get(2)?;
+        let full_name: String = row.get(3)?;
+        let rewarded: i64 = row.get(6)?;
+        let level = row.get::<_, i64>(5)?.max(game::level_for(rewarded));
+        let next = next_threshold(level);
+        Ok(BuildingView {
+            repository_id: row.get(0)?,
+            owner: if masked { "非公開".into() } else { owner },
+            name: if masked {
+                "非公開リポジトリ".into()
+            } else {
+                name
+            },
+            full_name: if masked {
+                "非公開リポジトリ".into()
+            } else {
+                full_name
+            },
+            language: row.get(4)?,
+            level,
+            rewarded_commits: rewarded,
+            total_commits: row.get(7)?,
+            last_activity_at: row
+                .get::<_, Option<i64>>(8)?
+                .or(row.get::<_, Option<i64>>(11)?),
+            html_url: if masked { None } else { row.get(9)? },
+            private: private == 1,
+            next_level_at: next,
+            to_next_level: (next - rewarded).max(0),
+        })
+    })?;
+    let mut buildings = Vec::new();
+    for row in rows {
+        buildings.push(row?);
+    }
+    let (gold, per_hour, last_tick_at) = conn
+        .query_row(
+            "SELECT gold, last_tick_rate, last_tick_at FROM wallet WHERE account_id = ?1",
+            params![account_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .unwrap_or((0, 0.0f64, now));
+
+    let local_now = chrono::Local::now();
+    let day_start = chrono::Local
+        .with_ymd_and_hms(
+            local_now.year(),
+            local_now.month(),
+            local_now.day(),
+            0,
+            0,
+            0,
+        )
+        .single()
+        .map(|d| d.timestamp())
+        .unwrap_or_else(|| local_now.timestamp());
+    let stats = stats_for(conn, account_id, day_start)?;
+
+    let total_commits_seen: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM commits c
+         JOIN repositories r ON r.id = c.repository_id
+         WHERE r.account_id = ?1 AND r.selected = 1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    let commits_rewarded: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(b.rewarded_commits), 0) FROM buildings b
+         JOIN repositories r ON r.id = b.repository_id
+         WHERE r.account_id = ?1 AND r.selected = 1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    let event_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM activity_events e
+         JOIN repositories r ON r.id = e.repository_id
+         WHERE r.account_id = ?1 AND r.selected = 1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+
+    let last_success_at = db::get_setting(conn, "last_sync_at")?
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0);
+    let global_error = db::get_setting(conn, "last_sync_error")?.filter(|value| !value.is_empty());
+    let global_error_at = db::get_setting(conn, "last_sync_error_at")?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let repo_error: Option<String> = conn
+        .query_row(
+            "SELECT s.last_error FROM sync_state s
+             JOIN repositories r ON r.id = s.repository_id
+             WHERE r.account_id = ?1 AND s.last_error IS NOT NULL
+             ORDER BY s.error_at DESC LIMIT 1",
+            params![account_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let last_error = if global_error.is_some() && global_error_at > last_success_at.unwrap_or(0) {
+        global_error
+    } else {
+        repo_error
+    };
+    let selected_repositories: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM repositories WHERE account_id = ?1 AND selected = 1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    let available_repositories: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM repositories WHERE account_id = ?1 AND selected = 1 AND available = 1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+
+    let mut decorations = Vec::new();
+    let mut deco_stmt = conn.prepare(
+        "SELECT decoration_id FROM decorations WHERE account_id = ?1 ORDER BY purchased_at",
+    )?;
+    for row in deco_stmt.query_map(params![account_id], |row| row.get::<_, String>(0))? {
+        decorations.push(row?);
+    }
+    let catalog = game::DECORATIONS
+        .iter()
+        .map(|def| DecorationView {
+            id: def.id.to_string(),
+            name: def.name.to_string(),
+            cost: def.cost,
+            description: def.description.to_string(),
+            owned: decorations.iter().any(|id| id == def.id),
+        })
+        .collect();
+
+    Ok(VillageState {
+        account,
+        demo,
+        has_token,
+        buildings,
+        wallet: WalletView {
+            gold,
+            per_hour,
+            last_tick_at,
+        },
+        stats,
+        totals: TotalsView {
+            commits_seen: total_commits_seen,
+            commits_rewarded,
+            buildings: conn.query_row(
+                "SELECT COUNT(*) FROM buildings b JOIN repositories r ON r.id=b.repository_id
+                 WHERE r.account_id = ?1 AND r.selected = 1",
+                params![account_id],
+                |row| row.get(0),
+            )?,
+            events: event_count,
+        },
+        sync: SyncView {
+            running: runtime.running,
+            last_success_at,
+            last_error,
+            rate_remaining: runtime.rate.map(|rate| rate.remaining),
+            rate_reset_at: runtime.rate.map(|rate| rate.reset_at),
+            selected_repositories,
+            available_repositories,
+        },
+        settings: public_settings(&settings),
+        decorations,
+        catalog,
+        generated_at: now,
+    })
+}
+
+pub fn empty_state(
+    conn: &Connection,
+    demo: bool,
+    has_token: bool,
+    runtime: &RuntimeSync,
+) -> AppResult<VillageState> {
+    let settings = Settings::load(conn)?;
+    let now = crate::now_ts();
+    Ok(VillageState {
+        account: None,
+        demo,
+        has_token,
+        buildings: Vec::new(),
+        wallet: WalletView {
+            gold: 0,
+            per_hour: 0.0,
+            last_tick_at: now,
+        },
+        stats: StatsView::default(),
+        totals: TotalsView::default(),
+        sync: SyncView {
+            running: runtime.running,
+            last_success_at: None,
+            last_error: None,
+            rate_remaining: runtime.rate.map(|rate| rate.remaining),
+            rate_reset_at: runtime.rate.map(|rate| rate.reset_at),
+            selected_repositories: 0,
+            available_repositories: 0,
+        },
+        settings: public_settings(&settings),
+        decorations: Vec::new(),
+        catalog: game::DECORATIONS
+            .iter()
+            .map(|def| DecorationView {
+                id: def.id.to_string(),
+                name: def.name.to_string(),
+                cost: def.cost,
+                description: def.description.to_string(),
+                owned: false,
+            })
+            .collect(),
+        generated_at: now,
+    })
+}
+
+fn stats_for(conn: &Connection, account_id: &str, day_start: i64) -> AppResult<StatsView> {
+    let window = |seconds: i64| -> i64 { day_start + seconds };
+    let count_commits = |since: i64| -> AppResult<i64> {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM activity_events e
+             JOIN repositories r ON r.id = e.repository_id
+             WHERE r.account_id = ?1 AND r.selected = 1 AND e.kind = 'commit'
+               AND e.occurred_at >= ?2",
+            params![account_id, since],
+            |row| row.get(0),
+        )?)
+    };
+    let count_kind = |kind: &str| -> AppResult<i64> {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM activity_events e
+             JOIN repositories r ON r.id = e.repository_id
+             WHERE r.account_id = ?1 AND r.selected = 1 AND e.kind = ?2",
+            params![account_id, kind],
+            |row| row.get(0),
+        )?)
+    };
+    let days = {
+        // Windows' system SQLite (winsqlite3.dll) is built without localtime
+        // support, so `date(..., 'localtime')` returns NULL. Bucket the
+        // timestamps in Rust instead and fill in the days without activity.
+        let mut stmt = conn.prepare(
+            "SELECT e.occurred_at
+             FROM activity_events e
+             JOIN repositories r ON r.id = e.repository_id
+             WHERE r.account_id = ?1 AND r.selected = 1 AND e.kind = 'commit'
+               AND e.occurred_at >= ?2",
+        )?;
+        let mut counts: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+        let mut rows = stmt.query(params![account_id, window(-6 * 86_400)])?;
+        while let Some(row) = rows.next()? {
+            let occurred_at: i64 = row.get(0)?;
+            if let Some(local) = Local.timestamp_opt(occurred_at, 0).single() {
+                *counts.entry(local.date_naive()).or_default() += 1;
+            }
+        }
+        let today = Local::now().date_naive();
+        (0..7)
+            .rev()
+            .map(|offset| {
+                let date = today - Duration::days(offset);
+                DayView {
+                    date: date.format("%Y-%m-%d").to_string(),
+                    count: *counts.get(&date).unwrap_or(&0),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    Ok(StatsView {
+        days,
+        today: count_commits(day_start)?,
+        week: count_commits(window(-6 * 86_400))?,
+        month: count_commits(window(-29 * 86_400))?,
+        total: count_commits(0)?,
+        pr_merges: count_kind("pr_merge")?,
+        issues_closed: count_kind("issue_closed")?,
+        releases: count_kind("release")?,
+        active_repos: conn.query_row(
+            "SELECT COUNT(DISTINCT e.repository_id) FROM activity_events e
+             JOIN repositories r ON r.id = e.repository_id
+             WHERE r.account_id = ?1 AND r.selected = 1 AND e.occurred_at >= ?2",
+            params![account_id, window(-29 * 86_400)],
+            |row| row.get(0),
+        )?,
+    })
+}

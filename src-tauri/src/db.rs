@@ -1,0 +1,284 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::error::AppResult;
+
+/// Current schema version. Bump when `SCHEMA_V1` changes.
+pub const SCHEMA_VERSION: i64 = 1;
+
+pub const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS accounts (
+    id          TEXT PRIMARY KEY,
+    login       TEXT NOT NULL,
+    name        TEXT,
+    avatar_url  TEXT,
+    created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS repositories (
+    id              INTEGER PRIMARY KEY,
+    account_id      TEXT NOT NULL,
+    owner           TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    full_name       TEXT NOT NULL,
+    language        TEXT,
+    private         INTEGER NOT NULL DEFAULT 0,
+    default_branch  TEXT NOT NULL DEFAULT 'main',
+    html_url        TEXT,
+    pushed_at       INTEGER,
+    selected        INTEGER NOT NULL DEFAULT 0,
+    available       INTEGER NOT NULL DEFAULT 1,
+    added_at        INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS commits (
+    repository_id   INTEGER NOT NULL,
+    sha             TEXT NOT NULL,
+    author_login    TEXT,
+    author_name     TEXT,
+    authored_at     INTEGER NOT NULL,
+    message         TEXT,
+    parents         INTEGER NOT NULL DEFAULT 1,
+    branch          TEXT,
+    rewardable      INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (repository_id, sha)
+);
+
+CREATE TABLE IF NOT EXISTS activity_events (
+    event_key       TEXT PRIMARY KEY,
+    repository_id   INTEGER NOT NULL,
+    kind            TEXT NOT NULL,
+    number          INTEGER,
+    title           TEXT,
+    occurred_at     INTEGER NOT NULL,
+    gold            INTEGER NOT NULL,
+    rewarded        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS reward_ledger (
+    event_key       TEXT PRIMARY KEY,
+    repository_id   INTEGER NOT NULL,
+    kind            TEXT NOT NULL,
+    gold            INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS buildings (
+    repository_id       INTEGER PRIMARY KEY,
+    language            TEXT,
+    level               INTEGER NOT NULL DEFAULT 0,
+    rewarded_commits    INTEGER NOT NULL DEFAULT 0,
+    last_growth_at      INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS wallet (
+    account_id      TEXT PRIMARY KEY,
+    gold            INTEGER NOT NULL DEFAULT 0,
+    last_tick_at    INTEGER NOT NULL,
+    last_tick_rate  REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS decorations (
+    account_id      TEXT NOT NULL,
+    decoration_id   TEXT NOT NULL,
+    purchased_at    INTEGER NOT NULL,
+    PRIMARY KEY (account_id, decoration_id)
+);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    repository_id   INTEGER PRIMARY KEY,
+    last_synced_at  INTEGER,
+    commits_since   INTEGER,
+    events_since    INTEGER,
+    last_error      TEXT,
+    error_at        INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key     TEXT PRIMARY KEY,
+    value   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_repo_time
+    ON activity_events (repository_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_events_time
+    ON activity_events (occurred_at);
+CREATE INDEX IF NOT EXISTS idx_commits_time
+    ON commits (repository_id, authored_at);
+CREATE INDEX IF NOT EXISTS idx_repositories_selected
+    ON repositories (selected);
+"#;
+
+/// Default settings. Rewards and timings are deliberately data, not constants,
+/// so they can be tuned without a schema migration.
+pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
+    ("sync_interval_minutes", "10"),
+    ("include_branches", "true"),
+    ("max_branches", "20"),
+    ("max_repos_per_run", "25"),
+    ("max_pr_commits", "10"),
+    ("initial_days", "365"),
+    ("click_through", "false"),
+    ("always_on_top", "false"),
+    ("animations", "true"),
+    ("low_power", "false"),
+    ("mask_private", "true"),
+    ("demo_mode", "false"),
+    ("onboarding_done", "false"),
+    ("sound", "false"),
+    ("production_enabled", "true"),
+    ("reward_commit", "10"),
+    ("reward_pr_merge", "50"),
+    ("reward_issue_closed", "30"),
+    ("reward_release", "200"),
+    ("window_height", "220"),
+    ("window_x", ""),
+    ("window_y", ""),
+    ("last_sync_at", ""),
+    ("active_account", ""),
+];
+
+pub fn open(path: &Path) -> AppResult<Connection> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+pub fn open_memory() -> AppResult<Connection> {
+    let conn = Connection::open_in_memory()?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+pub fn migrate(conn: &Connection) -> AppResult<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version < 1 {
+        conn.execute_batch(SCHEMA_V1)?;
+    }
+    conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
+    for (key, value) in DEFAULT_SETTINGS {
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn get_setting(conn: &Connection, key: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+pub fn settings_map(conn: &Connection) -> AppResult<BTreeMap<String, String>> {
+    let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut map = BTreeMap::new();
+    for row in rows {
+        let (k, v) = row?;
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+/// Ensures an account row exists and points settings at it.
+pub fn ensure_account(
+    conn: &Connection,
+    login: &str,
+    name: Option<&str>,
+    avatar: Option<&str>,
+) -> AppResult<()> {
+    let now = crate::now_ts();
+    conn.execute(
+        "INSERT INTO accounts (id, login, name, avatar_url, created_at)
+         VALUES (?1, ?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET login = excluded.login, name = excluded.name,
+             avatar_url = excluded.avatar_url",
+        params![login, name, avatar, now],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO wallet (account_id, gold, last_tick_at, last_tick_rate)
+         VALUES (?1, 0, ?2, 0)",
+        params![login, now],
+    )?;
+    set_setting(conn, "active_account", login)?;
+    Ok(())
+}
+
+pub fn reset_all(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(
+        "DELETE FROM reward_ledger;
+         DELETE FROM activity_events;
+         DELETE FROM commits;
+         DELETE FROM buildings;
+         DELETE FROM decorations;
+         DELETE FROM sync_state;
+         DELETE FROM wallet;
+         DELETE FROM repositories;
+         DELETE FROM accounts;
+         UPDATE settings SET value = '' WHERE key = 'active_account';
+         UPDATE settings SET value = 'false' WHERE key = 'onboarding_done';",
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_creates_defaults_and_is_idempotent() {
+        let conn = open_memory().unwrap();
+        let map = settings_map(&conn).unwrap();
+        assert_eq!(map.get("sync_interval_minutes").unwrap(), "10");
+        assert_eq!(map.get("reward_commit").unwrap(), "10");
+
+        // Running again must not wipe or fail.
+        migrate(&conn).unwrap();
+        let map2 = settings_map(&conn).unwrap();
+        assert_eq!(map, map2);
+    }
+
+    #[test]
+    fn account_and_wallet_are_created_once() {
+        let conn = open_memory().unwrap();
+        ensure_account(&conn, "octocat", Some("The Octocat"), None).unwrap();
+        ensure_account(&conn, "octocat", Some("The Octocat"), None).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))
+            .unwrap();
+        let wallets: i64 = conn
+            .query_row("SELECT COUNT(*) FROM wallet", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(wallets, 1);
+        assert_eq!(
+            get_setting(&conn, "active_account").unwrap().as_deref(),
+            Some("octocat")
+        );
+    }
+}
