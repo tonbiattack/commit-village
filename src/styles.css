@@ -1281,3 +1281,15 @@ label.toggle input:checked::after {
   border-radius: 999px;
   transition: width 0.3s ease;
 }
+
+.rare-card .rare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.rare-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.rare-row.locked { opacity: 0.62; }
+.rare-dot { color: #9fb08f; font-size: 11px; }
+.rarity-rare .rare-dot { color: #6fb3e8; }
+.rarity-legendary .rare-dot { color: #e9b949; }
+.rare-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rare-name { font-size: 12px; font-weight: 600; }
+.rare-hint { font-size: 10px; color: var(--muted); }
+.rare-tag { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); color: var(--muted); }
+.rarity-legendary .rare-tag { color: #f0c05a; border-color: rgba(240, 192, 90, 0.5); }

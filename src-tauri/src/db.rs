@@ -7,7 +7,17 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_V12: &str = "
+CREATE TABLE IF NOT EXISTS rare_villagers (
+    account_id   TEXT NOT NULL,
+    villager_id  TEXT NOT NULL,
+    unlocked_at  INTEGER NOT NULL,
+    source       TEXT NOT NULL,
+    PRIMARY KEY (account_id, villager_id)
+);
+";
+
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -319,6 +329,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 11 {
         conn.execute_batch(SCHEMA_V11)?;
+    }
+    if version < 12 {
+        conn.execute_batch(SCHEMA_V12)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

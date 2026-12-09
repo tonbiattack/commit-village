@@ -15,6 +15,7 @@ use crate::game;
 use crate::github::{GitHubApi, GitHubHttp, RateLimit};
 use crate::kinds;
 use crate::panel;
+use crate::rare;
 use crate::secrets;
 use crate::settings::Settings;
 use crate::sync::{self, SyncOptions, SyncReport};
@@ -105,6 +106,7 @@ fn collect_state_inner(state: &AppState) -> AppResult<VillageState> {
         let guard = lock(&state.demo);
         let conn = guard.as_ref().expect("demo connection");
         game::tick_production(conn, "demo", crate::now_ts())?;
+        let _ = rare::evaluate(conn, "demo", crate::now_ts());
         let built = views::build_state(conn, "demo", true, false, &runtime);
         return built;
     }
@@ -113,6 +115,7 @@ fn collect_state_inner(state: &AppState) -> AppResult<VillageState> {
     match account {
         Some(account) => {
             game::tick_production(&conn, &account, crate::now_ts())?;
+            let _ = rare::evaluate(&conn, &account, crate::now_ts());
             let has_token = secrets::exists(&account);
             let built = views::build_state(&conn, &account, false, has_token, &runtime)?;
             let _ = views::capture_snapshot(&conn, &account, crate::now_ts());

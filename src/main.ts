@@ -235,6 +235,10 @@ const renderer = new VillageRenderer(scene, canvas, {
       })
       .catch((error) => showToast(api.errorMessage(error), "error"));
   },
+  onRare(villager) {
+    sfx.play("unlock");
+    showToast(`${villager.name}（${villager.rarity}）が村に来てくれました`, "ok");
+  },
   onHover(building, clientX, clientY) {
     currentHover = building;
     if (!building) {

@@ -9,6 +9,7 @@ import type {
   Building,
   BuildingKind,
   Decoration,
+  RareVillager,
   RepoOption,
   SetupStatus,
   VillageState,
@@ -1384,6 +1385,13 @@ export class Panel {
         h("p", { class: "muted" }, "村の営みが評価されるとゴールドがもらえます。"),
         h("div", { class: "achievements" }, ...state.achievements.map((item) => this.achievementRow(item))),
       ),
+      h(
+        "section",
+        { class: "card rare-card" },
+        h("h3", {}, `村人図鑑 ${state.rare.filter((item) => item.unlockedAt !== null).length}/${state.rare.length}`),
+        h("p", { class: "muted" }, "条件を満たすと村に住みつきます。同期すると、ときどき旅人が立ち寄ります。"),
+        h("div", { class: "rare-grid" }, ...state.rare.map((item) => this.rareRow(item))),
+      ),
         h(
           "section",
           { class: "card" },
@@ -1418,6 +1426,18 @@ export class Panel {
           h("dd", {}, String(state.totals.events)),
         ),
       ),
+    );
+  }
+
+  private rareRow(item: RareVillager): HTMLElement {
+    const unlocked = item.unlockedAt !== null;
+    const tag = item.rarity === "legendary" ? "伝説" : item.rarity === "rare" ? "レア" : "ふつう";
+    return h(
+      "div",
+      { class: `rare-row rarity-${item.rarity}${unlocked ? "" : " locked"}` },
+      h("span", { class: "rare-dot" }, unlocked ? "●" : "○"),
+      h("div", { class: "rare-body" }, h("span", { class: "rare-name" }, unlocked ? item.name : "???"), h("span", { class: "rare-hint" }, item.hint)),
+      h("span", { class: "rare-tag" }, tag),
     );
   }
 
