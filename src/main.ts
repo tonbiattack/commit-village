@@ -2,6 +2,7 @@ import "./styles.css";
 
 import * as api from "./api";
 import { pickNewActivity } from "./activity";
+import { commitsToNext, stageFor } from "./stage";
 import { formatGold, formatRate, relativeTime } from "./format";
 import { Panel } from "./panels";
 import { Sfx } from "./sound";
@@ -25,6 +26,7 @@ const syncButton = $<HTMLButtonElement>("#btn-sync");
 const hoverTip = $<HTMLElement>("#hover-tip");
 const toast = $<HTMLElement>("#toast");
 const quest = $<HTMLElement>("#quest");
+const stageChip = $<HTMLElement>("#stage");
 
 let state: VillageState | null = null;
 let rendererReady = false;
@@ -120,6 +122,14 @@ function updateHud(next: VillageState): void {
   rate.textContent = formatRate(next.wallet.perHour);
   today.textContent = String(next.stats.today);
   buildings.textContent = String(next.buildings.length);
+
+  const progress = stageFor(next.totals.commitsSeen);
+  const remaining = commitsToNext(next.totals.commitsSeen);
+  stageChip.textContent = `棟 / ${progress.stage.label}`;
+  stageChip.title =
+    remaining !== null && progress.next
+      ? `${progress.next.label}まで あと ${formatGold(remaining)} コミット`
+      : "最高段階に到達しました";
 
   const goal = next.buildings
     .filter((building) => building.toNextLevel > 0)
@@ -346,6 +356,9 @@ window.addEventListener("keydown", (event) => {
 });
 
 void boot();
+
+
+
 
 
 

@@ -3,6 +3,7 @@ import { Application, Container, Graphics, Text } from 'pixi.js';
 
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
 import { seasonOf, seasonalTint, type SeasonalTint } from './season';
+import { stageFor } from './stage';
 import type { ActivityEvent, Building, VillageState } from './types';
 
 interface Villager {
@@ -440,6 +441,14 @@ export class VillageRenderer {
     }
     this.sky.ellipse(width * 0.08, height * 0.62, width * 0.34, 90).fill(palette.groundDark, 0.55);
     this.sky.ellipse(width * 0.9, height * 0.62, width * 0.4, 110).fill(palette.groundDark, 0.4);
+    const skyline = stageFor(this.state?.totals.commitsSeen ?? 0).stage.skyline;
+    const ridge = Math.round(height * 0.37);
+    for (let i = 0; i < skyline; i += 1) {
+      const t = skyline === 1 ? 0.5 : i / (skyline - 1);
+      const bx = width * (0.03 + t * 0.94);
+      const bh = 9 + ((i * 37) % 18);
+      this.sky.rect(bx, ridge - bh, 9 + (i % 3) * 4, bh).fill(0x1b2131, 0.55);
+    }
   }
 
   private drawGround(width: number, height: number): void {
@@ -832,6 +841,8 @@ export class VillageRenderer {
     this.stageRoot.x = -this.scrollX;
   }
 }
+
+
 
 
 
