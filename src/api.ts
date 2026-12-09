@@ -56,6 +56,11 @@ export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
 export const setScenery = (timeOfDay: string, season: string, weather: string) =>
   invoke<VillageState>('set_scenery', { timeOfDay, season, weather });
 
+export const setBackfillDays = (days: number) =>
+  invoke<VillageState>('set_backfill_days', { days });
+export const backfillHistory = (days: number) =>
+  invoke<VillageState>('backfill_history', { days });
+
 export const setBalancePreset = (preset: string) =>
   invoke<VillageState>('set_balance_preset', { preset });
 export const setBuildingKind = (repositoryId: number, kind: BuildingKind | null) =>
@@ -110,6 +115,8 @@ export const api = {
   checkTokenPermissions,
   claimDailyBonus,
   setScenery,
+  setBackfillDays,
+  backfillHistory,
   setBalancePreset,
   setBuildingKind,
   movePlacement,

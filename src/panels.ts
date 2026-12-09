@@ -864,6 +864,97 @@ export class Panel {
     );
     sections.push(sceneryCard);
 
+    // Backfill history -----------------------------------------------------
+    const backfillCard = h("section", { class: "card" }, h("h3", {}, "過去の取り込み"));
+    const backfill = state.backfill;
+    const pickBackfillDays = (days: number) => {
+      void this.run(async () => {
+        try {
+          this.state = await api.setBackfillDays(days);
+          await this.hooks.refresh();
+          this.reload();
+        } catch (error) {
+          this.hooks.toast(api.errorMessage(error), "error");
+        }
+      });
+    };
+    const startBackfill = (days: number) => {
+      void this.run(async () => {
+        try {
+          this.state = await api.backfillHistory(days);
+          this.hooks.toast("過去のコミットを取り込んでいます");
+          await this.hooks.refresh();
+          this.reload();
+        } catch (error) {
+          this.hooks.toast(api.errorMessage(error), "error");
+        }
+      });
+    };
+    const backfillDaysRow = h(
+      "div",
+      { class: "scenery-field" },
+      h("span", { class: "scenery-label" }, "期間"),
+    );
+    const backfillDayGroup = h("div", { class: "preset-row" });
+    for (const [days, text] of [
+      [30, "30日"],
+      [90, "90日"],
+      [365, "365日"],
+    ] as [number, string][]) {
+      backfillDayGroup.append(
+        button(
+          text,
+          () => pickBackfillDays(days),
+          days === state.backfillDays ? "preset active" : "preset",
+        ),
+      );
+    }
+    backfillDaysRow.append(backfillDayGroup);
+    backfillCard.append(
+      h(
+        "p",
+        { class: "muted" },
+        "過去のコミットを遡って取り込みます。取り込み済みのコミットは二重に数えません。",
+      ),
+      backfillDaysRow,
+    );
+    if (backfill) {
+      const percent =
+        backfill.total > 0 ? Math.round((backfill.done / backfill.total) * 100) : 0;
+      const statusText =
+        backfill.status === "running"
+          ? "取り込み中: " + backfill.done + "/" + backfill.total + " リポジトリ・" + backfill.commits + " コミット"
+          : backfill.status === "done"
+            ? "完了: " + backfill.commits + " コミット・" + backfill.gold + " ゴールド"
+            : backfill.status === "error"
+              ? "失敗: " + (backfill.message ?? "不明なエラー")
+              : "未実行";
+      backfillCard.append(
+        h(
+          "div",
+          { class: "backfill-progress" },
+          h("div", { class: "backfill-bar", style: "width:" + percent + "%" }),
+        ),
+        h("p", { class: "field-hint" }, statusText),
+      );
+    }
+    const backfillActions = h("div", { class: "row-actions" });
+    const runBackfill = button(
+      backfill?.status === "running" ? "取り込み中…" : "過去を取り込む",
+      () => startBackfill(state.backfillDays),
+    );
+    runBackfill.disabled = backfill?.status === "running";
+    backfillActions.append(runBackfill, button("状態を更新", () => this.reload(), "linkish"));
+    backfillCard.append(
+      backfillActions,
+      h(
+        "p",
+        { class: "field-hint" },
+        "レート制限に当たると途中で止まります。30日→90日→365日の順に試すのがおすすめです。",
+      ),
+    );
+    sections.push(backfillCard);
+
     // Placement ------------------------------------------------------------
     const placementCard = h("section", { class: "card" }, h("h3", {}, "村の配置"));
     placementCard.append(

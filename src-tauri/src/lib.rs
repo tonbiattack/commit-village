@@ -2,6 +2,7 @@
 
 mod achievements;
 mod agent_events;
+mod backfill;
 mod commands;
 mod db;
 mod demo;
@@ -97,6 +98,8 @@ pub fn run() {
             commands::set_active_village,
             commands::set_village_repositories,
             commands::growth_history,
+            commands::set_backfill_days,
+            commands::backfill_history,
             commands::save_village_image,
             commands::claim_daily_bonus,
             commands::sync_now,

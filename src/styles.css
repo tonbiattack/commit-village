@@ -1248,3 +1248,36 @@ label.toggle input:checked::after {
   max-height: 180px;
   overflow: auto;
 }
+
+
+.row-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.linkish {
+  background: transparent;
+  border: none;
+  color: #9fc7b4;
+  padding: 0 2px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.backfill-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin: 10px 0 4px;
+}
+
+.backfill-bar {
+  height: 100%;
+  background: #f4c95d;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
