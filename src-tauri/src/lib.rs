@@ -76,6 +76,7 @@ pub fn run() {
             commands::update_settings,
             commands::set_demo_mode,
             commands::buy_decoration,
+            commands::set_balance_preset,
             commands::claim_daily_bonus,
             commands::sync_now,
             commands::public_settings,

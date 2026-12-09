@@ -34,6 +34,8 @@ export const setDemoMode = (enabled: boolean) =>
   invoke<void>('set_demo_mode', { enabled });
 export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
+export const setBalancePreset = (preset: string) =>
+  invoke<VillageState>('set_balance_preset', { preset });
 export const publicSettings = () => invoke<PublicSettings>('public_settings');
 export const activeAccount = () => invoke<Account | null>('active_account_view');
 export const showWindow = () => invoke<void>('show_window');
@@ -64,6 +66,7 @@ export const api = {
   saveToken,
   checkTokenPermissions,
   claimDailyBonus,
+  setBalancePreset,
   clearToken,
   switchAccount,
   deleteLocalData,

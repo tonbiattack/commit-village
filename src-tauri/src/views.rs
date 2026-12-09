@@ -104,6 +104,7 @@ pub struct PublicSettings {
     pub onboarding_done: bool,
     pub sound: bool,
     pub window_height: i64,
+    pub balance_preset: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -185,6 +186,11 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         onboarding_done: settings.bool("onboarding_done"),
         sound: settings.bool("sound"),
         window_height: settings.i64("window_height"),
+        balance_preset: if settings.raw("balance_preset").is_empty() {
+            "standard".to_string()
+        } else {
+            settings.raw("balance_preset").to_string()
+        },
     }
 }
 
@@ -197,6 +203,7 @@ pub fn build_state(
 ) -> AppResult<VillageState> {
     let settings = Settings::load(conn)?;
     let mask_private = settings.bool("mask_private");
+    let growth_scale = game::growth_scale(&settings);
     let now = crate::now_ts();
     // Evaluate achievements first: an unlock pays gold, and the wallet value
     // returned below must already include that reward.
@@ -235,8 +242,8 @@ pub fn build_state(
         let name: String = row.get(2)?;
         let full_name: String = row.get(3)?;
         let rewarded: i64 = row.get(6)?;
-        let level = row.get::<_, i64>(5)?.max(game::level_for(rewarded));
-        let next = next_threshold(level);
+        let level = game::level_for(rewarded, growth_scale);
+        let next = next_threshold(level, growth_scale);
         Ok(BuildingView {
             repository_id: row.get(0)?,
             owner: if masked { "非公開".into() } else { owner },

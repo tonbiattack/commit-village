@@ -91,6 +91,7 @@ export interface PublicSettings {
   onboardingDone: boolean;
   sound: boolean;
   windowHeight: number;
+  balancePreset: string;
 }
 
 export interface Decoration {
