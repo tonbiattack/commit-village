@@ -630,6 +630,51 @@ export class Panel {
     prestigeCard.append(prestigeButton);
     sections.push(prestigeCard);
 
+    // Facilities -----------------------------------------------------------
+    const facilityCard = h("section", { class: "card" }, h("h3", {}, "施設"));
+    facilityCard.append(
+      h("p", { class: "muted" }, "ゴールドで施設を強化すると、生産が永続で増えます。"),
+    );
+    for (const facility of state.facilities) {
+      const row = h("div", { class: "facility-row" });
+      row.append(
+        h(
+          "div",
+          { class: "facility-text" },
+          h("strong", {}, facility.name),
+          h("p", { class: "muted" }, facility.description),
+        ),
+        h("span", { class: "facility-level" }, "Lv " + facility.level + " / " + facility.maxLevel),
+        h(
+          "span",
+          { class: "facility-effect" },
+          "生産 +" + facility.effectPercent + "%" +
+            (facility.nextEffectPercent === null ? "" : " → +" + facility.nextEffectPercent + "%"),
+        ),
+      );
+      if (facility.nextCost === null) {
+        row.append(h("span", { class: "muted" }, "最大"));
+      } else {
+        const cost = facility.nextCost;
+        const upgrade = button("強化 " + cost + "G", () => {
+          void this.run(async () => {
+            try {
+              await api.upgradeFacility(facility.id);
+              this.hooks.toast(facility.name + " を強化しました");
+              await this.hooks.refresh();
+              await this.reload();
+            } catch (error) {
+              this.hooks.toast(api.errorMessage(error), "error");
+            }
+          });
+        });
+        upgrade.disabled = state.wallet.gold < cost;
+        row.append(upgrade);
+      }
+      facilityCard.append(row);
+    }
+    sections.push(facilityCard);
+
     // Scenery --------------------------------------------------------------
     const sceneryCard = h("section", { class: "card" }, h("h3", {}, "景観"));
     const pickScenery = (patch: { timeOfDay?: string; season?: string; weather?: string }) => {
