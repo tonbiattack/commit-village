@@ -8,6 +8,9 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     account: null,
     demo: true,
     hasToken: false,
+    villages: [],
+    activeVillage: 0,
+    villageRepositories: [],
     buildings: [
       {
         repositoryId: 1,

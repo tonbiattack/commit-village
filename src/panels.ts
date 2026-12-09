@@ -630,6 +630,115 @@ export class Panel {
     prestigeCard.append(prestigeButton);
     sections.push(prestigeCard);
 
+    // Villages -------------------------------------------------------------
+    const villageCard = h("section", { class: "card" }, h("h3", {}, "村"));
+    villageCard.append(
+      h(
+        "p",
+        { class: "muted" },
+        "村はリポジトリのグループです。切り替えると、その村の建物と成長だけが表示されます。ゴールド・履歴・実績は共通です。",
+      ),
+    );
+    const villageAction = (label: string, run: () => Promise<void>) =>
+      button(label, () => {
+        void this.run(async () => {
+          try {
+            await run();
+          } catch (error) {
+            this.hooks.toast(api.errorMessage(error), "error");
+          }
+        });
+      });
+    for (const village of state.villages) {
+      const row = h("div", { class: "village-row" });
+      row.append(
+        h("strong", {}, village.name),
+        h("span", { class: "muted" }, village.repoCount + " リポジトリ"),
+      );
+      if (village.active) {
+        row.append(h("span", { class: "village-active" }, "表示中"));
+      } else {
+        row.append(
+          villageAction("表示", async () => {
+            this.state = await api.setActiveVillage(village.id);
+            this.hooks.toast("「" + village.name + "」に切り替えました");
+            await this.hooks.refresh();
+            await this.reload();
+          }),
+        );
+      }
+      row.append(
+        villageAction("改名", async () => {
+          const name = window.prompt("新しい村の名前", village.name);
+          if (!name) return;
+          this.state = await api.renameVillage(village.id, name);
+          this.hooks.toast("村の名前を変更しました");
+          await this.hooks.refresh();
+          await this.reload();
+        }),
+      );
+      if (state.villages.length > 1) {
+        row.append(
+          villageAction("削除", async () => {
+            if (!confirm("「" + village.name + "」を削除します。リポジトリは別の村へ移ります。")) {
+              return;
+            }
+            this.state = await api.deleteVillage(village.id);
+            this.hooks.toast("村を削除しました");
+            await this.hooks.refresh();
+            await this.reload();
+          }),
+        );
+      }
+      villageCard.append(row);
+    }
+    villageCard.append(
+      villageAction("＋ 新しい村", async () => {
+        const name = window.prompt("新しい村の名前", "新しい村");
+        if (!name) return;
+        this.state = await api.createVillage(name);
+        this.hooks.toast("村を作成しました");
+        await this.hooks.refresh();
+        await this.reload();
+      }),
+    );
+    const activeVillage = state.villages.find((village) => village.active);
+    if (activeVillage) {
+      const selected = new Set(
+        state.villageRepositories
+          .filter((repo) => repo.villageId === activeVillage.id)
+          .map((repo) => repo.id),
+      );
+      const repoBox = h(
+        "div",
+        { class: "village-repos" },
+        h("p", { class: "field-label" }, "「" + activeVillage.name + "」に表示するリポジトリ"),
+      );
+      if (!state.villageRepositories.length) {
+        repoBox.append(h("p", { class: "muted" }, "表示できるリポジトリがありません"));
+      }
+      for (const repo of state.villageRepositories) {
+        repoBox.append(
+          checkbox(repo.fullName, selected.has(repo.id), (checked) => {
+            if (checked) selected.add(repo.id);
+            else selected.delete(repo.id);
+            const ids = [...selected];
+            void this.run(async () => {
+              try {
+                this.state = await api.setVillageRepositories(activeVillage.id, ids);
+                await this.hooks.refresh();
+                await this.reload();
+              } catch (error) {
+                this.hooks.toast(api.errorMessage(error), "error");
+              }
+            });
+          }),
+        );
+      }
+      villageCard.append(repoBox);
+    }
+    sections.push(villageCard);
+
     // Facilities -----------------------------------------------------------
     const facilityCard = h("section", { class: "card" }, h("h3", {}, "施設"));
     facilityCard.append(

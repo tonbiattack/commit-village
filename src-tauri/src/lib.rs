@@ -15,6 +15,7 @@ mod settings;
 mod sync;
 mod tray;
 mod views;
+mod villages;
 
 use tauri::{Manager, WindowEvent};
 
@@ -90,6 +91,11 @@ pub fn run() {
             commands::remove_agent,
             commands::prestige,
             commands::upgrade_facility,
+            commands::create_village,
+            commands::rename_village,
+            commands::delete_village,
+            commands::set_active_village,
+            commands::set_village_repositories,
             commands::growth_history,
             commands::save_village_image,
             commands::claim_daily_bonus,

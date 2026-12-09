@@ -190,6 +190,19 @@ export interface Prestige {
   requiredCommits: number;
 }
 
+export interface Village {
+  id: number;
+  name: string;
+  repoCount: number;
+  active: boolean;
+}
+
+export interface VillageRepo {
+  id: number;
+  fullName: string;
+  villageId: number | null;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -206,6 +219,9 @@ export interface VillageState {
   agents: Agent[];
   prestige: Prestige;
   facilities: Facility[];
+  villages: Village[];
+  activeVillage: number;
+  villageRepositories: VillageRepo[];
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];

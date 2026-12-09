@@ -186,6 +186,25 @@ pub struct FacilityView {
     pub next_effect_percent: Option<i64>,
 }
 
+/// A repository and the village it currently lives in.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VillageRepoView {
+    pub id: i64,
+    pub full_name: String,
+    pub village_id: Option<i64>,
+}
+
+/// One named group of repositories shown as a village.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VillageView {
+    pub id: i64,
+    pub name: String,
+    pub repo_count: i64,
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageState {
@@ -214,6 +233,12 @@ pub struct VillageState {
     pub agents: Vec<AgentView>,
     pub prestige: PrestigeView,
     pub facilities: Vec<FacilityView>,
+    /// Villages owned by the account, oldest first.
+    pub villages: Vec<VillageView>,
+    /// Repository-group view currently shown.
+    pub active_village: i64,
+    /// Every repository with its village, used by the village editor.
+    pub village_repositories: Vec<VillageRepoView>,
     pub generated_at: i64,
 }
 
@@ -369,6 +394,12 @@ pub fn build_state(
     let mask_private = settings.bool("mask_private");
     let growth_scale = game::growth_scale(&settings);
     let now = crate::now_ts();
+    let active_village = crate::villages::ensure(conn, account_id, now)?;
+    let villages = crate::villages::list(conn, account_id)?;
+    let village_repositories: std::collections::HashSet<i64> =
+        crate::villages::repo_ids(conn, active_village)?
+            .into_iter()
+            .collect();
     // Evaluate achievements first: an unlock pays gold, and the wallet value
     // returned below must already include that reward.
     let achievements = achievements::refresh(conn, account_id, now)?;
@@ -468,6 +499,8 @@ pub fn build_state(
     for row in rows {
         buildings.push(row?);
     }
+    // A village shows only the repositories assigned to it.
+    buildings.retain(|building| village_repositories.contains(&building.repository_id));
     let (gold, per_hour, last_tick_at) = conn
         .query_row(
             "SELECT gold, last_tick_rate, last_tick_at FROM wallet WHERE account_id = ?1",
@@ -577,7 +610,28 @@ pub fn build_state(
     let recent_events = recent_events(conn, account_id, now, mask_private)?;
 
     let new_repositories = new_repositories(conn, account_id)?;
-    let agents = agents(conn, account_id)?;
+    let mut village_repo_rows = conn.prepare(
+        "SELECT r.id, r.full_name, vr.village_id
+         FROM repositories r
+         LEFT JOIN village_repositories vr ON vr.repository_id = r.id
+         WHERE r.account_id = ?1 AND r.selected = 1
+         ORDER BY r.full_name",
+    )?;
+    let village_repositories_view: Vec<VillageRepoView> = village_repo_rows
+        .query_map(params![account_id], |row| {
+            Ok(VillageRepoView {
+                id: row.get(0)?,
+                full_name: row.get(1)?,
+                village_id: row.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut agents = agents(conn, account_id)?;
+    agents.retain(|agent| {
+        agent
+            .repository_id
+            .map_or(true, |id| village_repositories.contains(&id))
+    });
     Ok(VillageState {
         account,
         demo,
@@ -623,6 +677,9 @@ pub fn build_state(
         agents,
         prestige: prestige_view(conn, account_id)?,
         facilities: facilities(conn, account_id)?,
+        villages,
+        active_village,
+        village_repositories: village_repositories_view,
         generated_at: now,
     })
 }
@@ -742,6 +799,9 @@ pub fn empty_state(
             required_commits: game::PRESTIGE_MIN_COMMITS,
         },
         facilities: Vec::new(),
+        villages: Vec::new(),
+        active_village: 0,
+        village_repositories: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {
