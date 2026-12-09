@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/tonbiattack/commit-village/actions/workflows/ci.yml/badge.svg)](https://github.com/tonbiattack/commit-village/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/tonbiattack/commit-village)](https://github.com/tonbiattack/commit-village/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6.svg)](#動作環境)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB.svg)](https://tauri.app)
 
@@ -61,7 +62,7 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 
 ## セットアップ
 
-1. [Releases](https://github.com/tonbiattack/commit-village/releases) から `Commit Village_x.y.z_x64-setup.exe` をダウンロードして実行します。
+1. [Releases](https://github.com/tonbiattack/commit-village/releases) から `*_x64-setup.exe` をダウンロードして実行します。
 2. インストール後は **スタートメニューの「Commit Village」** から起動します（デスクトップ右下に村が現れます）。初回は設定パネルが開きます。
 3. GitHub の Personal Access Token を貼り付けます（Fine-grained PAT 推奨）。
 4. 2 回目以降はスタートメニュー、またはトレイアイコンから起動できます。終了はトレイメニューの「終了」。
