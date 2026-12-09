@@ -86,6 +86,8 @@ export class Panel {
   private includePrivate = false;
   private busy = false;
   private tokenInputVisible = false;
+  /** 再描画で消えないよう、入力途中のトークンを保持する。 */
+  private tokenDraft = "";
 
   constructor(
     private readonly root: HTMLElement,
@@ -171,7 +173,7 @@ export class Panel {
             {},
             "コミット、マージされたPR、完了したIssue、リリースが村の建物とゴールドになります。データはこのPCの中だけに保存され、外部への送信はありません。",
           ),
-          h("p", { class: "muted" }, "まずは read:user と repo を読める GitHub トークンを登録してください。"),
+          h("p", { class: "muted" }, "まずは Fine-grained PAT（Contents / Pull requests / Issues = Read）を登録してください。Classic PAT も使えますが、読み取り専用にはできません。"),
         ),
       );
     }
@@ -222,6 +224,10 @@ export class Panel {
         autocomplete: "off",
         spellcheck: "false",
       });
+      input.value = this.tokenDraft;
+      input.addEventListener("input", () => {
+        this.tokenDraft = input.value;
+      });
       const connect = button(
         "接続する",
         async () => {
@@ -232,21 +238,30 @@ export class Panel {
           }
           await this.run(async () => {
             await api.saveToken(token);
+            this.tokenDraft = "";
             input.value = "";
+            input.blur();
             this.tokenInputVisible = false;
             this.hooks.toast("接続しました");
-            await this.hooks.refresh();
+            await this.reload();
           });
         },
         "button primary",
       );
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          connect.click();
+        }
+      });
       accountCard.append(
-        field("Personal access token", input, "repo と read:user の権限が必要です。トークンは資格情報ストアに保存します。"),
+        field("Personal access token", input, "推奨: Fine-grained PAT（Contents / Pull requests / Issues = Read、Metadata = Read）。トークンは資格情報ストアに保存します。"),
         h(
           "div",
           { class: "row" },
           connect,
-          button("トークンの作り方", () => api.openExternal("https://github.com/settings/tokens/new?scopes=repo,read:user&description=Commit%20Village")),
+          button("Fine-grained の作り方", () => api.openExternal("https://github.com/settings/personal-access-tokens/new")),
+          button("Classic の作り方", () => api.openExternal("https://github.com/settings/tokens/new?scopes=repo,read:user&description=Commit%20Village")),
         ),
       );
     }
@@ -274,6 +289,57 @@ export class Panel {
       );
     }
     sections.push(accountCard);
+
+    // Token permissions ----------------------------------------------------
+    if (state.hasToken) {
+      const auth = state.auth;
+      const kindLabel =
+        auth?.kind === "classic" ? "Classic PAT" : auth?.kind === "fine-grained" ? "Fine-grained PAT" : "未確認";
+      const card = h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "トークンの権限"),
+        h(
+          "p",
+          { class: "muted" },
+          `${kindLabel}${auth ? ` ・ ${auth.readOnly ? "読み取り専用" : "書き込み権限あり"}` : ""}${
+            auth ? ` ・ 最終確認 ${relativeTime(auth.checkedAt)}` : ""
+          }`,
+        ),
+      );
+      if (auth && auth.scopes.length > 0) {
+        const chips = h("div", { class: "scope-chips" });
+        for (const scope of auth.scopes) chips.append(h("span", { class: "scope-chip" }, scope));
+        card.append(chips);
+      }
+      if (auth) {
+        for (const warning of auth.warnings) card.append(h("p", { class: "warning" }, warning));
+      }
+      card.append(
+        h(
+          "div",
+          { class: "row" },
+          button(
+            "権限を再チェック",
+            async () => {
+              await this.run(async () => {
+                const report = await api.checkTokenPermissions();
+                this.hooks.toast(
+                  report ? `${report.kind} を確認しました` : "確認できるトークンがありません",
+                  report ? "ok" : "error",
+                );
+                await this.hooks.refresh();
+              });
+            },
+            "button",
+          ),
+          button("権限の説明", () =>
+            api.openExternal("https://github.com/tonbiattack/commit-village#github-トークンの権限"),
+          ),
+        ),
+      );
+      sections.push(card);
+    }
 
     // Repositories ---------------------------------------------------------
     if (state.hasToken) {
@@ -721,6 +787,21 @@ export class Panel {
   /** Repaints after a sync or tick without refetching the repository list. */
   applyState(state: VillageState): void {
     this.state = state;
-    if (this.kind) this.render();
+    if (!this.kind) return;
+    // 5秒ごとの自動更新で入力中のフィールドが作り直され、打ちかけの
+    // トークンが消えるのを防ぐ。フォーカスが外れた次の更新で描き直す。
+    if (this.isEditing()) return;
+    this.render();
+  }
+
+  private isEditing(): boolean {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || !this.body.contains(el)) return false;
+    return (
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement ||
+      el.isContentEditable
+    );
   }
 }

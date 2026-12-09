@@ -204,6 +204,7 @@ fn save_token_inner(app: &AppHandle, token: String) -> AppResult<VillageState> {
 
     let api = GitHubHttp::new(token.clone())?;
     let viewer = api.viewer()?;
+    let report = token_report_for(&api, &viewer.login);
 
     {
         let conn = lock(&state.db);
@@ -218,11 +219,52 @@ fn save_token_inner(app: &AppHandle, token: String) -> AppResult<VillageState> {
         db::set_setting(&conn, "onboarding_done", "true")?;
         db::set_setting(&conn, "last_sync_at", "0")?;
         db::set_setting(&conn, "last_sync_error", "")?;
+        views::save_token_report(&conn, &report)?;
     }
     secrets::store(&viewer.login, &token)?;
 
     notify(app);
     collect_state_inner(&state)
+}
+
+fn token_report_for(api: &GitHubHttp, login: &str) -> views::TokenReportView {
+    let report = api.token_report();
+    views::TokenReportView {
+        login: login.to_string(),
+        kind: report.kind,
+        scopes: report.scopes,
+        read_only: report.read_only,
+        warnings: report.warnings,
+        checked_at: crate::now_ts(),
+    }
+}
+
+/// Re-checks the saved token against `/user` and records what it may do.
+#[tauri::command]
+pub async fn check_token_permissions(app: AppHandle) -> AppResult<Option<views::TokenReportView>> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let (_login, token) = {
+            let conn = lock(&state.db);
+            let Some(login) = active_account(&conn)? else {
+                return Ok(None);
+            };
+            let Some(token) = secrets::load(&login)? else {
+                return Ok(None);
+            };
+            (login, token)
+        };
+        let api = GitHubHttp::new(token)?;
+        let viewer = api.viewer()?;
+        let report = token_report_for(&api, &viewer.login);
+        {
+            let conn = lock(&state.db);
+            views::save_token_report(&conn, &report)?;
+        }
+        notify(&app);
+        Ok(Some(report))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -719,12 +761,22 @@ pub fn show_window(app: AppHandle) -> AppResult<()> {
 /// paint already sits on the taskbar edge instead of a default screen corner.
 pub fn position_window(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let strip = {
+    let (strip, panel_open) = {
         let conn = lock(&state.db);
-        panel::clamp_strip_height(Settings::load(&conn)?.i64("window_height") as f64)
+        (
+            panel::clamp_strip_height(Settings::load(&conn)?.i64("window_height") as f64),
+            state.panel_open.load(Ordering::SeqCst),
+        )
     };
     let window = main_window(app)?;
-    panel::place_bottom(&window, strip)?;
+    // A panel may already be open (for example when the first-run onboarding
+    // opened it before the window was shown). Sizing back to the bare strip
+    // here would push the panel off-screen, so match the current state.
+    if panel_open {
+        panel::open_panel(&window, strip)?;
+    } else {
+        panel::place_bottom(&window, strip)?;
+    }
     Ok(())
 }
 

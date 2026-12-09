@@ -64,6 +64,7 @@ pub fn run() {
             commands::get_state,
             commands::setup_status,
             commands::save_token,
+            commands::check_token_permissions,
             commands::clear_token,
             commands::switch_account,
             commands::delete_local_data,

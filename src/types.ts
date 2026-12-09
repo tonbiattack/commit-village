@@ -101,6 +101,16 @@ export interface Decoration {
   owned: boolean;
 }
 
+export interface TokenReport {
+  login: string;
+  /** "classic" | "fine-grained" | "unknown" */
+  kind: string;
+  scopes: string[];
+  readOnly: boolean;
+  warnings: string[];
+  checkedAt: number;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -114,6 +124,7 @@ export interface VillageState {
   decorations: string[];
   catalog: Decoration[];
   achievements: Achievement[];
+  auth: TokenReport | null;
   generatedAt: number;
 }
 
