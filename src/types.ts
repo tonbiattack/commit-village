@@ -128,6 +128,15 @@ export interface TokenReport {
   checkedAt: number;
 }
 
+export interface NewRepo {
+  id: number;
+  fullName: string;
+  name: string;
+  private: boolean;
+  language: string | null;
+  pushedAt: number | null;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -143,6 +152,7 @@ export interface VillageState {
   achievements: Achievement[];
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
+  newRepositories: NewRepo[];
   generatedAt: number;
 }
 

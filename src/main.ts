@@ -26,6 +26,7 @@ const syncButton = $<HTMLButtonElement>("#btn-sync");
 const hoverTip = $<HTMLElement>("#hover-tip");
 const toast = $<HTMLElement>("#toast");
 const quest = $<HTMLElement>("#quest");
+const newRepos = $<HTMLButtonElement>("#new-repos");
 const stageChip = $<HTMLElement>("#stage");
 
 let state: VillageState | null = null;
@@ -147,6 +148,14 @@ function updateHud(next: VillageState): void {
     quest.append(label, amount, name);
   } else {
     quest.hidden = true;
+  }
+
+  if (next.newRepositories.length > 0) {
+    newRepos.hidden = false;
+    newRepos.textContent = `+${next.newRepositories.length} 新しいリポジトリ`;
+    newRepos.title = next.newRepositories.map((repo) => repo.fullName).join("\n");
+  } else {
+    newRepos.hidden = true;
   }
 
   celebrateChanges(next);
@@ -328,6 +337,7 @@ async function boot(): Promise<void> {
 syncButton.addEventListener("click", () => void sync());
 $("#btn-stats").addEventListener("click", () => void panel.toggle("stats"));
 $("#btn-settings").addEventListener("click", () => void panel.toggle("settings"));
+newRepos.addEventListener("click", () => void panel.open("settings"));
 $("#btn-hide").addEventListener("click", () => void api.hideWindow());
 $("#panel-close").addEventListener("click", () => panel.close());
 

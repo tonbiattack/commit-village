@@ -39,6 +39,10 @@ export const setBalancePreset = (preset: string) =>
   invoke<VillageState>('set_balance_preset', { preset });
 export const setBuildingKind = (repositoryId: number, kind: BuildingKind | null) =>
   invoke<VillageState>('set_building_kind', { repositoryId, kind });
+export const dismissNewRepositories = () =>
+  invoke<VillageState>('dismiss_new_repositories');
+export const adoptNewRepositories = (ids: number[]) =>
+  invoke<VillageState>('adopt_new_repositories', { ids });
 export const publicSettings = () => invoke<PublicSettings>('public_settings');
 export const activeAccount = () => invoke<Account | null>('active_account_view');
 export const showWindow = () => invoke<void>('show_window');
@@ -71,6 +75,8 @@ export const api = {
   claimDailyBonus,
   setBalancePreset,
   setBuildingKind,
+  dismissNewRepositories,
+  adoptNewRepositories,
   clearToken,
   switchAccount,
   deleteLocalData,

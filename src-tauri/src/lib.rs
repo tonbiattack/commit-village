@@ -79,6 +79,8 @@ pub fn run() {
             commands::buy_decoration,
             commands::set_balance_preset,
             commands::set_building_kind,
+            commands::dismiss_new_repositories,
+            commands::adopt_new_repositories,
             commands::claim_daily_bonus,
             commands::sync_now,
             commands::public_settings,

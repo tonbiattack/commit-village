@@ -170,6 +170,9 @@ pub struct VillageState {
     /// Activity from the last 24 hours, newest first. The UI plays a short
     /// animation only for events it has not seen before.
     pub recent_events: Vec<EventView>,
+    /// Repositories discovered by sync that are not tracked yet and have not
+    /// been dismissed. The strip shows a "+N" hint while this is non-empty.
+    pub new_repositories: Vec<NewRepoView>,
     pub generated_at: i64,
 }
 
@@ -192,6 +195,17 @@ pub struct EventView {
     pub title: Option<String>,
     pub occurred_at: i64,
     pub gold: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRepoView {
+    pub id: i64,
+    pub full_name: String,
+    pub name: String,
+    pub private: bool,
+    pub language: Option<String>,
+    pub pushed_at: Option<i64>,
 }
 
 /// At most this many events are shipped to the frontend; the UI only plays a
@@ -462,6 +476,7 @@ pub fn build_state(
     });
     let recent_events = recent_events(conn, account_id, now, mask_private)?;
 
+    let new_repositories = new_repositories(conn, account_id)?;
     Ok(VillageState {
         account,
         demo,
@@ -503,8 +518,37 @@ pub fn build_state(
         achievements,
         auth,
         recent_events,
+        new_repositories,
         generated_at: now,
     })
+}
+
+/// Repositories that are available but not tracked, excluding ones the user
+/// already dismissed. Newest-looking first, capped so the strip stays calm.
+pub fn new_repositories(conn: &Connection, account_id: &str) -> AppResult<Vec<NewRepoView>> {
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.full_name, r.name, r.private, r.language, r.pushed_at
+         FROM repositories r
+         WHERE r.account_id = ?1 AND r.selected = 0 AND r.available = 1
+           AND NOT EXISTS (SELECT 1 FROM repo_notices n WHERE n.repository_id = r.id)
+         ORDER BY r.pushed_at DESC, r.full_name ASC
+         LIMIT 8",
+    )?;
+    let rows = stmt.query_map(params![account_id], |row| {
+        Ok(NewRepoView {
+            id: row.get(0)?,
+            full_name: row.get(1)?,
+            name: row.get(2)?,
+            private: row.get::<_, i64>(3)? != 0,
+            language: row.get(4)?,
+            pushed_at: row.get(5)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
 }
 
 pub fn empty_state(
@@ -542,6 +586,7 @@ pub fn empty_state(
         achievements: Vec::new(),
         auth: None,
         recent_events: Vec::new(),
+        new_repositories: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {
@@ -727,6 +772,22 @@ mod tests {
         assert_eq!(building.kind, "arcade");
         assert!(building.kind_manual);
         assert_eq!(building.level, level);
+        Ok(())
+    }
+
+    #[test]
+    fn new_repositories_lists_untracked_until_dismissed() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        let rows = new_repositories(&conn, "a")?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, 3);
+
+        conn.execute(
+            "INSERT INTO repo_notices (repository_id, notified_at) VALUES (3, 0)",
+            [],
+        )?;
+        assert!(new_repositories(&conn, "a")?.is_empty());
         Ok(())
     }
 }

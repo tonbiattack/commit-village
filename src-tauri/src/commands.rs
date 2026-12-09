@@ -445,6 +445,95 @@ pub fn set_repository_selection(app: AppHandle, ids: Vec<i64>) -> AppResult<()> 
     Ok(())
 }
 
+/// Marks the current "+N new repositories" hint as seen. The repositories
+/// themselves stay untracked, so the user can still add them from the panel.
+#[tauri::command]
+pub fn dismiss_new_repositories(app: AppHandle) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    {
+        let conn = lock(&state.db);
+        let demo_mode = is_demo(&conn)?;
+        drop(conn);
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            apply_dismiss_new(conn, "demo")?;
+        } else {
+            let conn = lock(&state.db);
+            let account = active_account(&conn)?
+                .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+            apply_dismiss_new(&conn, &account)?;
+        }
+    }
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+fn apply_dismiss_new(conn: &Connection, account_id: &str) -> AppResult<usize> {
+    let now = crate::now_ts();
+    let count = conn.execute(
+        "INSERT OR IGNORE INTO repo_notices (repository_id, notified_at)
+         SELECT id, ?2 FROM repositories
+         WHERE account_id = ?1 AND selected = 0 AND available = 1",
+        params![account_id, now],
+    )?;
+    Ok(count)
+}
+
+/// Starts tracking repositories discovered by sync, then refreshes them.
+#[tauri::command]
+pub async fn adopt_new_repositories(app: AppHandle, ids: Vec<i64>) -> AppResult<VillageState> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        {
+            let conn = lock(&state.db);
+            let demo_mode = is_demo(&conn)?;
+            drop(conn);
+            if demo_mode {
+                ensure_demo_connection(&state)?;
+                let guard = lock(&state.demo);
+                let conn = guard.as_ref().expect("demo connection");
+                apply_adopt_new(conn, "demo", &ids)?;
+            } else {
+                let conn = lock(&state.db);
+                let account = active_account(&conn)?
+                    .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+                apply_adopt_new(&conn, &account, &ids)?;
+                drop(conn);
+                let _ = run_sync(&app);
+            }
+        }
+        notify(&app);
+        collect_state_inner(&state)
+    })
+    .await
+}
+
+fn apply_adopt_new(conn: &Connection, account_id: &str, ids: &[i64]) -> AppResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    for id in ids {
+        let changed = tx.execute(
+            "UPDATE repositories SET selected = 1
+             WHERE id = ?1 AND account_id = ?2 AND available = 1",
+            params![id, account_id],
+        )?;
+        if changed == 0 {
+            continue;
+        }
+        let language: Option<Option<String>> = tx
+            .query_row(
+                "SELECT language FROM repositories WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        game::ensure_building(&tx, *id, language.flatten().as_deref())?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn click_through_enabled(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
