@@ -1,5 +1,6 @@
 import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
+import { LANDMARKS } from "./landmarks";
 import type {
   Achievement,
   Building,
@@ -539,6 +540,37 @@ export class Panel {
       );
     }
 
+    // Landmarks ------------------------------------------------------------
+    const landmarkRows = h("div", { class: "landmark-list" });
+    for (const item of LANDMARKS) {
+      const built = state.totals.commitsSeen >= item.threshold;
+      landmarkRows.append(
+        h(
+          "div",
+          { class: `landmark${built ? " built" : ""}` },
+          h("span", { class: "landmark-name" }, item.name),
+          h(
+            "span",
+            { class: "landmark-req" },
+            built ? "建設済み" : `累計 ${item.threshold.toLocaleString("ja-JP")} コミット`,
+          ),
+        ),
+      );
+    }
+    sections.push(
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "記念施設"),
+        h(
+          "p",
+          { class: "muted" },
+          `追跡コミットの累計が増えると特別な建物が建ちます（現在 ${state.totals.commitsSeen.toLocaleString("ja-JP")} コミット）。`,
+        ),
+        landmarkRows,
+      ),
+    );
+
     // Demo / data ----------------------------------------------------------
     const dataCard = h("section", { class: "card" }, h("h3", {}, "データ"));
     dataCard.append(
@@ -888,4 +920,5 @@ export class Panel {
     );
   }
 }
+
 

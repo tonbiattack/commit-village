@@ -4,6 +4,7 @@ import { Application, Container, Graphics, Text } from 'pixi.js';
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
 import { seasonOf, seasonalTint, type SeasonalTint } from './season';
 import { stageFor } from './stage';
+import { unlockedLandmarks } from './landmarks';
 import type { ActivityEvent, Building, VillageState } from './types';
 
 interface Villager {
@@ -407,6 +408,7 @@ export class VillageRenderer {
     this.tint = seasonalTint(seasonOf(new Date().getMonth() + 1));
     this.drawSky(width, height);
     this.drawGround(width, height);
+    this.drawLandmarks(width, height);
     this.drawDecorations(width, height);
     this.layoutHouses(width, height);
     this.drawOverlay(width, height);
@@ -451,8 +453,40 @@ export class VillageRenderer {
     }
   }
 
-  private drawGround(width: number, height: number): void {
-    const palette = PALETTES[dayPhase(new Date().getHours())];
+  /** Rare structures appear with the age of the village, not with one repo. */
+  private drawLandmarks(width: number, height: number): void {
+    const built = unlockedLandmarks(this.state?.totals.commitsSeen ?? 0);
+    if (built.length === 0) return;
+    const ridge = Math.round(height * 0.37);
+    const slots = [0.1, 0.26, 0.9];
+    const shade = 0x242c40;
+    built.forEach((landmark, index) => {
+      const x = width * slots[index];
+      const base = ridge + 6;
+      if (landmark.id === 'library') {
+        this.sky.rect(x, base - 18, 46, 18).fill(shade, 0.9);
+        this.sky.rect(x - 3, base - 22, 52, 5).fill(shade, 0.9);
+        for (let column = 0; column < 4; column += 1) {
+          this.sky.rect(x + 4 + column * 11, base - 16, 5, 16).fill(0x3a4560, 0.9);
+        }
+        this.sky.rect(x + 18, base - 13, 8, 13).fill(0xffe0a3, 0.45);
+      } else if (landmark.id === 'observatory') {
+        this.sky.rect(x, base - 24, 30, 24).fill(shade, 0.9);
+        this.sky.circle(x + 15, base - 24, 15).fill(shade, 0.9);
+        this.sky.circle(x + 15, base - 26, 9).fill(0x3a4560, 0.9);
+        this.sky.rect(x + 14, base - 46, 3, 14).fill(0x6b7280, 0.9);
+      } else {
+        this.sky.rect(x, base - 34, 34, 34).fill(shade, 0.92);
+        for (let tooth = 0; tooth < 4; tooth += 1) {
+          this.sky.rect(x - 2 + tooth * 9, base - 38, 6, 5).fill(shade, 0.92);
+        }
+        this.sky.rect(x + 26, base - 52, 2, 16).fill(0x6b7280, 0.9);
+        this.sky.rect(x + 28, base - 52, 9, 5).fill(0xd34b4b, 0.9);
+      }
+    });
+  }
+
+  private drawGround(width: number, height: number): void {    const palette = PALETTES[dayPhase(new Date().getHours())];
     const horizon = Math.round(height * 0.62);
     const ground = this.groundLayer;
     this.clearLayer(ground);
@@ -841,6 +875,8 @@ export class VillageRenderer {
     this.stageRoot.x = -this.scrollX;
   }
 }
+
+
 
 
 

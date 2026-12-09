@@ -922,3 +922,12 @@ label.toggle input:checked::after {
 .level-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 207, 131, 0.18); color: #ffd9a3; }
 .repo-row .progress { width: 92px; margin: 0; }
 
+
+.landmark-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.landmark {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line);
+  font-size: 11px; color: var(--muted);
+}
+.landmark.built { color: var(--ink); border-color: rgba(255, 207, 131, 0.35); background: rgba(255, 207, 131, 0.08); }
+.landmark.built .landmark-name { color: var(--gold); }
