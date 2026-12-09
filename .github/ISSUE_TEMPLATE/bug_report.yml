@@ -1,0 +1,39 @@
+name: バグ報告
+description: 不具合の報告
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        再現手順と環境を教えてください。トークンや個人情報は書かないでください。
+  - type: textarea
+    id: what
+    attributes:
+      label: 起きたこと
+      description: 期待した動作と、実際の動作
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit Village のバージョン
+      placeholder: v0.1.0
+  - type: input
+    id: os
+    attributes:
+      label: Windows のバージョン
+      placeholder: Windows 11 23H2
+  - type: textarea
+    id: extra
+    attributes:
+      label: 補足（スクリーンショットなど）
