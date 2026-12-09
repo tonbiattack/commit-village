@@ -1,0 +1,31 @@
+{
+  "name": "commit-village",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "GitHub activity grows a pixel-art village on your Windows desktop.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-opener": "2.7.3",
+    "pixi.js": "8.23.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "esbuild": "^0.28.2",
+    "typescript": "5.9.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  }
+}

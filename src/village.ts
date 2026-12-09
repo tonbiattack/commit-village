@@ -1,0 +1,562 @@
+import 'pixi.js/unsafe-eval';
+import { Application, Container, Graphics, Text } from 'pixi.js';
+
+import { dayPhase, languageKey, truncate, type DayPhase } from './format';
+import type { Building, VillageState } from './types';
+
+interface Villager {
+  node: Container;
+  homeX: number;
+  baseY: number;
+  phase: number;
+  speed: number;
+  range: number;
+}
+
+interface HouseEntry {
+  building: Building;
+  node: Container;
+  x: number;
+  width: number;
+}
+
+interface VillageCallbacks {
+  onSelect(building: Building): void;
+  onHover(building: Building | null, clientX: number, clientY: number): void;
+}
+
+type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
+
+const PALETTES: Record<DayPhase, Palette> = {
+  night: { top: 0x0b1330, horizon: 0x24365c, ground: 0x1b2a22, groundDark: 0x141f1a, lit: true },
+  dawn: { top: 0x3b3f6b, horizon: 0xe0a074, ground: 0x3a5136, groundDark: 0x2b3d2a, lit: true },
+  day: { top: 0x6fa8d8, horizon: 0xd8ecf5, ground: 0x547f4c, groundDark: 0x3f6239, lit: false },
+  dusk: { top: 0x4a3f66, horizon: 0xe09a63, ground: 0x3d5538, groundDark: 0x2c3f2a, lit: true },
+};
+
+const LANGUAGES: Record<string, { body: number; roof: number; door: number; style: 'gable' | 'dome' | 'flat' | 'wide' }> = {
+  typescript: { body: 0x3f6f9e, roof: 0x2c4f73, door: 0x1d3550, style: 'wide' },
+  javascript: { body: 0xb99a3c, roof: 0x8a7124, door: 0x5c4a17, style: 'gable' },
+  python: { body: 0x477d59, roof: 0x2f5a3e, door: 0x22402c, style: 'dome' },
+  go: { body: 0x3e879d, roof: 0x2b6274, door: 0x1d4453, style: 'flat' },
+  rust: { body: 0xa8673f, roof: 0x7a4729, door: 0x53301c, style: 'gable' },
+  java: { body: 0x8d4f3c, roof: 0x663726, door: 0x452418, style: 'flat' },
+  csharp: { body: 0x5d5f97, roof: 0x434573, door: 0x2e304f, style: 'dome' },
+  cpp: { body: 0x4a6f8f, roof: 0x35526b, door: 0x22384a, style: 'gable' },
+  c: { body: 0x5a6a7a, roof: 0x414e5a, door: 0x2b343d, style: 'flat' },
+  ruby: { body: 0x8e3f45, roof: 0x662b31, door: 0x451d22, style: 'gable' },
+  php: { body: 0x5b5a86, roof: 0x424066, door: 0x2c2b47, style: 'dome' },
+  swift: { body: 0xb0622e, roof: 0x84441d, door: 0x5a2e13, style: 'flat' },
+  kotlin: { body: 0x6d4b8c, roof: 0x4f3368, door: 0x362349, style: 'gable' },
+  shell: { body: 0x5a6b52, roof: 0x414e3b, door: 0x2b3527, style: 'flat' },
+  html: { body: 0x9a5a38, roof: 0x723f24, door: 0x4e2a17, style: 'wide' },
+  css: { body: 0x3e6e8e, roof: 0x2b5069, door: 0x1c374a, style: 'wide' },
+  vue: { body: 0x3f7a66, roof: 0x2c594a, door: 0x1d3e32, style: 'gable' },
+  svelte: { body: 0xa2523c, roof: 0x783a29, door: 0x52261a, style: 'gable' },
+  dart: { body: 0x2f6f7d, roof: 0x204f5a, door: 0x15363e, style: 'flat' },
+  lua: { body: 0x4a4f86, roof: 0x353963, door: 0x232646, style: 'dome' },
+  elixir: { body: 0x6d4f74, roof: 0x4f3955, door: 0x36263b, style: 'gable' },
+  haskell: { body: 0x5c4b7c, roof: 0x42355c, door: 0x2d243f, style: 'dome' },
+  scala: { body: 0x93483c, roof: 0x6d3229, door: 0x4b221c, style: 'flat' },
+  zig: { body: 0xa08435, roof: 0x786325, door: 0x544517, style: 'gable' },
+  notebook: { body: 0x8b6c3a, roof: 0x665026, door: 0x463619, style: 'wide' },
+  makefile: { body: 0x60706a, roof: 0x46534e, door: 0x2f3935, style: 'flat' },
+  dockerfile: { body: 0x3a6f8a, roof: 0x285167, door: 0x1a3546, style: 'flat' },
+  other: { body: 0x77705f, roof: 0x585245, door: 0x3d392f, style: 'gable' },
+};
+
+const SKY_BANDS = 12;
+
+function lerpColor(a: number, b: number, t: number): number {
+  const ar = (a >> 16) & 0xff;
+  const ag = (a >> 8) & 0xff;
+  const ab = a & 0xff;
+  const br = (b >> 16) & 0xff;
+  const bg = (b >> 8) & 0xff;
+  const bb = b & 0xff;
+  const r = Math.round(ar + (br - ar) * t);
+  const g = Math.round(ag + (bg - ag) * t);
+  const bl = Math.round(ab + (bb - ab) * t);
+  return (r << 16) | (g << 8) | bl;
+}
+
+export class VillageRenderer {
+  private app: Application | null = null;
+  private stageRoot = new Container();
+  private groundLayer = new Container();
+  private decoLayer = new Container();
+  private buildingLayer = new Container();
+  private villagerLayer = new Container();
+  private overlay = new Graphics();
+  private sky = new Graphics();
+  private sceneWidth = 0;
+  private sceneHeight = 0;
+  private state: VillageState | null = null;
+  private houses: HouseEntry[] = [];
+  private villagers: Villager[] = [];
+  private scrollX = 0;
+  private maxScroll = 0;
+  private dragging = false;
+  private dragStartX = 0;
+  private dragStartScroll = 0;
+  private dragMoved = false;
+  private suppressClick = false;
+  private animations = true;
+  private lowPower = false;
+  private elapsed = 0;
+  private hovered: Building | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private visibilityHandler = () => this.applyTickerState();
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly callbacks: VillageCallbacks,
+  ) {}
+
+  async init(): Promise<void> {
+    const app = new Application();
+    await app.init({
+      canvas: this.canvas,
+      resizeTo: this.container,
+      backgroundAlpha: 0,
+      antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+      powerPreference: 'low-power',
+      preference: 'webgl',
+    });
+    this.app = app;
+    app.stage.addChild(this.sky, this.stageRoot);
+    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.villagerLayer, this.overlay);
+    app.ticker.add((ticker) => this.tick(ticker.deltaMS));
+    app.ticker.maxFPS = 30;
+
+    this.attachInput();
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.container);
+    document.addEventListener('visibilitychange', this.visibilityHandler);
+    this.resize();
+  }
+
+  destroy(): void {
+    document.removeEventListener('visibilitychange', this.visibilityHandler);
+    this.resizeObserver?.disconnect();
+    this.app?.destroy(true, { children: true });
+    this.app = null;
+  }
+
+  update(state: VillageState): void {
+    this.state = state;
+    this.animations = state.settings.animations;
+    this.lowPower = state.settings.lowPower;
+    this.app && (this.app.ticker.maxFPS = this.lowPower ? 15 : 30);
+    this.rebuild();
+  }
+
+  resize(): void {
+    if (!this.app) return;
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    if (width === 0 || height === 0) return;
+    this.sceneWidth = width;
+    this.sceneHeight = height;
+    this.app.renderer.resize(width, height);
+    this.layout();
+  }
+
+  private rebuild(): void {
+    if (!this.app || !this.state) return;
+    this.clearLayer(this.buildingLayer);
+    this.clearLayer(this.decoLayer);
+    this.clearLayer(this.villagerLayer);
+    this.houses = [];
+    this.villagers = [];
+    this.layout();
+    this.applyTickerState();
+  }
+
+  private clearLayer(layer: Container): void {
+    for (const child of layer.removeChildren()) child.destroy({ children: true });
+  }
+
+  private layout(): void {
+    if (!this.app || !this.state) return;
+    const width = this.sceneWidth;
+    const height = this.sceneHeight;
+    if (width === 0 || height === 0) return;
+    this.drawSky(width, height);
+    this.drawGround(width, height);
+    this.drawDecorations(width, height);
+    this.layoutHouses(width, height);
+    this.drawOverlay(width, height);
+    this.clampScroll();
+    this.app.render();
+  }
+
+  private drawSky(width: number, height: number): void {
+    const phase = dayPhase(new Date().getHours());
+    const palette = PALETTES[phase];
+    this.sky.clear();
+    const horizon = Math.round(height * 0.62);
+    for (let i = 0; i < SKY_BANDS; i += 1) {
+      const t = i / (SKY_BANDS - 1);
+      this.sky.rect(0, Math.round((horizon / SKY_BANDS) * i), width, Math.ceil(horizon / SKY_BANDS) + 1);
+      this.sky.fill(lerpColor(palette.top, palette.horizon, t));
+    }
+    if (palette.lit) {
+      this.sky.circle(width * 0.64, height * 0.17, 17).fill(0xf4efd8, 0.9);
+      this.sky.circle(width * 0.64 + 5, height * 0.17 - 3, 14).fill(palette.top, 0.55);
+      const stars = [
+        [0.08, 0.12], [0.18, 0.22], [0.3, 0.08], [0.42, 0.18], [0.55, 0.1],
+        [0.64, 0.26], [0.72, 0.07], [0.9, 0.3], [0.12, 0.32], [0.5, 0.3],
+      ];
+      for (const [sx, sy] of stars) {
+        this.sky.circle(sx * width, sy * height, 1.2).fill(0xf7f3e0, phase === 'night' ? 0.85 : 0.35);
+      }
+    } else {
+      this.sky.circle(width * 0.64, height * 0.16, 21).fill(0xfff3c4, 0.95);
+      this.sky.ellipse(width * 0.2, height * 0.16, 46, 12).fill(0xffffff, 0.5);
+      this.sky.ellipse(width * 0.55, height * 0.1, 38, 10).fill(0xffffff, 0.38);
+    }
+    this.sky.ellipse(width * 0.08, height * 0.62, width * 0.34, 90).fill(palette.groundDark, 0.55);
+    this.sky.ellipse(width * 0.9, height * 0.62, width * 0.4, 110).fill(palette.groundDark, 0.4);
+  }
+
+  private drawGround(width: number, height: number): void {
+    const palette = PALETTES[dayPhase(new Date().getHours())];
+    const horizon = Math.round(height * 0.62);
+    const ground = this.groundLayer;
+    this.clearLayer(ground);
+    const g = new Graphics();
+    g.rect(0, horizon, width, height - horizon).fill(palette.ground);
+    g.rect(0, horizon, width, 6).fill(lerpColor(palette.ground, 0xffffff, 0.12));
+    g.rect(0, height - 46, width, 46).fill(palette.groundDark, 0.55);
+    g.rect(0, horizon + 44, width, 16).fill(0xd9c9a3, 0.22);
+    ground.addChild(g);
+  }
+
+  private drawDecorations(width: number, height: number): void {
+    const owned = new Set(this.state?.decorations ?? []);
+    const palette = PALETTES[dayPhase(new Date().getHours())];
+    const horizon = Math.round(height * 0.62);
+    const layer = this.decoLayer;
+    const g = new Graphics();
+    const tree = (x: number, y: number, scale: number) => {
+      g.rect(x - 3 * scale, y - 26 * scale, 6 * scale, 26 * scale).fill(0x4a3625);
+      g.circle(x, y - 34 * scale, 15 * scale).fill(0x2f5a34);
+      g.circle(x - 10 * scale, y - 27 * scale, 11 * scale).fill(0x376b3d);
+      g.circle(x + 10 * scale, y - 27 * scale, 11 * scale).fill(0x28502c);
+    };
+    const lamp = (x: number, y: number, scale: number) => {
+      g.rect(x - 2 * scale, y - 40 * scale, 4 * scale, 40 * scale).fill(0x33322c);
+      g.rect(x - 8 * scale, y - 44 * scale, 16 * scale, 4 * scale).fill(0x33322c);
+      g.circle(x, y - 38 * scale, 8 * scale).fill(0x33322c);
+      g.circle(x, y - 38 * scale, 6 * scale).fill(palette.lit ? 0xffd98a : 0xe8e2cc, palette.lit ? 0.95 : 0.6);
+      if (palette.lit) g.circle(x, y - 38 * scale, 22 * scale).fill(0xffc861, 0.12);
+    };
+    // Default scenery so the strip never looks empty.
+    tree(Math.max(28, width * 0.04), horizon + 20, 1.1);
+    tree(Math.min(width - 30, width * 0.96), horizon + 26, 1.3);
+    if (owned.has('lamp')) {
+      lamp(width * 0.18, horizon + 60, 1);
+      lamp(width * 0.72, horizon + 66, 1);
+    }
+    if (owned.has('tree')) {
+      tree(width * 0.28, horizon + 58, 1);
+      tree(width * 0.55, horizon + 50, 0.85);
+    }
+    if (owned.has('bench')) {
+      const x = width * 0.45;
+      const y = horizon + 84;
+      g.rect(x - 22, y - 8, 44, 5).fill(0x8a5f36);
+      g.rect(x - 22, y - 16, 44, 4).fill(0x9c6c3e);
+      g.rect(x - 18, y - 8, 4, 10).fill(0x4a3a26);
+      g.rect(x + 14, y - 8, 4, 10).fill(0x4a3a26);
+    }
+    if (owned.has('well')) {
+      const x = width * 0.63;
+      const y = horizon + 88;
+      g.ellipse(x, y, 20, 7).fill(0x6c6a5e);
+      g.rect(x - 16, y - 18, 5, 18).fill(0x6c6a5e);
+      g.rect(x + 11, y - 18, 5, 18).fill(0x6c6a5e);
+      g.poly([x - 24, y - 18, x, y - 34, x + 24, y - 18]).fill(0x7a4a33);
+      g.circle(x, y - 3, 12).fill(0x243a4a);
+    }
+    if (owned.has('fountain')) {
+      const x = width * 0.5;
+      const y = horizon + 96;
+      g.ellipse(x, y, 30, 10).fill(0x8d8a7a);
+      g.ellipse(x, y - 2, 25, 7).fill(0x4f7d96);
+      g.rect(x - 4, y - 22, 8, 20).fill(0x8d8a7a);
+      g.circle(x, y - 26, 7).fill(0x6fa3bd, 0.9);
+    }
+    if (owned.has('signpost')) {
+      const x = width * 0.1;
+      const y = horizon + 50;
+      g.rect(x - 2, y - 30, 4, 30).fill(0x6b4c30);
+      g.rect(x - 14, y - 38, 30, 12).fill(0x8a5f36);
+      g.rect(x - 10, y - 35, 18, 2).fill(0xe3d6b4, 0.7);
+    }
+    if (owned.has('flowerbed')) {
+      for (let i = 0; i < 7; i += 1) {
+        const x = width * 0.34 + i * 14;
+        const y = horizon + 112;
+        g.rect(x, y, 2, 8).fill(0x2f5a34);
+        g.circle(x + 1, y - 2, 3).fill([0xd96f7a, 0xe0b34c, 0xb48ad4][i % 3]);
+      }
+    }
+    if (owned.has('flag')) {
+      const x = width * 0.87;
+      const y = horizon + 44;
+      g.rect(x - 2, y - 52, 4, 52).fill(0x5a5346);
+      g.poly([x + 2, y - 52, x + 30, y - 45, x + 2, y - 38]).fill(0xc2564b);
+    }
+    if (owned.has('lantern')) {
+      const x = width * 0.3;
+      const y = horizon + 74;
+      g.rect(x - 1, y - 34, 2, 34).fill(0x4a3a26);
+      g.roundRect(x - 8, y - 34, 16, 12, 3).fill(0xc2564b);
+      g.circle(x, y - 28, 14).fill(0xffc861, palette.lit ? 0.16 : 0.05);
+    }
+    layer.addChild(g);
+  }
+
+  private layoutHouses(width: number, height: number): void {
+    if (!this.state) return;
+    const buildings = this.state.buildings;
+    const horizon = Math.round(height * 0.62);
+    const baseY = horizon + 30;
+    const gap = 26;
+    const widths = buildings.map((b) => 58 + Math.min(b.level, 10) * 3.4);
+    const total = buildings.length
+      ? widths.reduce((sum, w) => sum + w + gap, 0) - gap
+      : 0;
+    this.maxScroll = Math.max(0, total - width + 48);
+    let x = total < width - 48 ? (width - total) / 2 : 24;
+    buildings.forEach((building, index) => {
+      const houseWidth = widths[index];
+      const cx = x + houseWidth / 2;
+      const node = this.drawHouse(building, houseWidth, baseY);
+      node.x = cx;
+      node.y = baseY;
+      node.eventMode = 'static';
+      node.cursor = 'pointer';
+      node.on('pointerover', (event) => {
+        this.hovered = building;
+        this.callbacks.onHover(building, event.clientX, event.clientY);
+      });
+      node.on('pointerout', () => {
+        if (this.hovered === building) this.hovered = null;
+        this.callbacks.onHover(null, 0, 0);
+      });
+      node.on('pointertap', () => {
+        if (this.suppressClick) return;
+        this.callbacks.onSelect(building);
+      });
+      this.buildingLayer.addChild(node);
+      this.houses.push({ building, node, x: cx, width: houseWidth });
+      this.spawnVillagers(building, cx, baseY, node);
+      x += houseWidth + gap;
+    });
+    this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
+    this.stageRoot.x = -this.scrollX;
+  }
+
+  private drawHouse(building: Building, width: number, _baseY: number): Container {
+    const palette = PALETTES[dayPhase(new Date().getHours())];
+    const lang = LANGUAGES[languageKey(building.language)] ?? LANGUAGES.other;
+    const height = 46 + Math.min(building.level, 10) * 4.6;
+    const node = new Container();
+    const g = new Graphics();
+    const w = width;
+    const h = height;
+    const left = -w / 2;
+    const roofHeight = 24 + Math.min(building.level, 10) * 1.4;
+    const daylight = !palette.lit;
+
+    // foundation
+    g.roundRect(left - 4, -6, w + 8, 8, 2).fill(0x50493c);
+    // body
+    g.roundRect(left, -h, w, h, 3).fill(lang.body);
+    // roof / silhouette by language
+    if (lang.style === 'dome') {
+      g.moveTo(left - 5, -h);
+      g.arc(0, -h, w / 2 + 5, Math.PI, 0);
+      g.lineTo(w / 2 + 5, -h);
+      g.closePath();
+      g.fill(lang.roof);
+    } else if (lang.style === 'flat') {
+      g.roundRect(left - 3, -h - roofHeight * 0.55, w + 6, roofHeight * 0.55, 2).fill(lang.roof);
+      g.rect(left + w * 0.62, -h - roofHeight * 1.15, w * 0.16, roofHeight * 0.7).fill(0x6a6157);
+      g.rect(left + w * 0.62 - 2, -h - roofHeight * 1.2, w * 0.16 + 4, 4).fill(0x514a42);
+    } else if (lang.style === 'wide') {
+      g.poly([left - 9, -h, 0, -h - roofHeight, w / 2 + 9, -h]).fill(lang.roof);
+      g.rect(left - 6, -h - 2, w + 12, 5).fill(0xe0b34c, 0.85);
+    } else {
+      g.poly([left - 6, -h, 0, -h - roofHeight, w / 2 + 6, -h]).fill(lang.roof);
+    }
+    // door
+    const doorW = Math.max(9, w * 0.16);
+    g.roundRect(-doorW / 2, -18, doorW, 18, 1).fill(lang.door);
+    g.circle(doorW / 4, -9, 1).fill(0xe0b34c);
+    // windows
+    const windowY = -h + Math.max(12, h * 0.22);
+    const windowColor = palette.lit ? 0xffd07a : 0xa8d3e8;
+    const windowAlpha = palette.lit ? 0.95 : 0.75;
+    const windowSize = Math.max(5, w * 0.1);
+    g.rect(left + w * 0.16, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
+    g.rect(left + w * 0.62, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
+    if (building.level >= 3) {
+      g.rect(left + w * 0.4, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
+    }
+    if (!daylight && palette.lit) {
+      g.circle(left + w * 0.5, windowY + windowSize / 2, Math.max(18, w * 0.32)).fill(0xffc861, 0.08);
+    }
+    // level pips
+    const pips = Math.min(building.level, 10);
+    for (let i = 0; i < pips; i += 1) {
+      g.rect(left + 3 + i * 4, -3, 2.4, 2.4).fill(0xf0d27a, 0.9);
+    }
+    node.addChild(g);
+
+    const label = new Text({
+      text: truncate(building.name, 14),
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 11,
+        fill: 0xf2ecdc,
+        stroke: { color: 0x14170f, width: 3 },
+      },
+    });
+    label.anchor.set(0.5, 0);
+    label.y = 6;
+    node.addChild(label);
+
+    const levelText = new Text({
+      text: `Lv.${building.level}`,
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 9,
+        fill: 0xe0b34c,
+        stroke: { color: 0x14170f, width: 3 },
+      },
+    });
+    levelText.anchor.set(0.5, 0);
+    levelText.y = 20;
+    node.addChild(levelText);
+    return node;
+  }
+
+  private spawnVillagers(building: Building, cx: number, baseY: number, node: Container): void {
+    if (building.level <= 0) return;
+    const count = Math.min(building.level, 3);
+    for (let i = 0; i < count; i += 1) {
+      const g = new Graphics();
+      const coat = [0xc2564b, 0x4f7d96, 0x8a6cae, 0x5f8a52, 0xd0a24c][(i + building.repositoryId) % 5];
+      g.circle(0, -9, 3).fill(0xe8c9a0);
+      g.roundRect(-3, -7, 6, 7, 1.5).fill(coat);
+      g.rect(-2.4, 0, 1.6, 2.4).fill(0x2d2a24);
+      g.rect(0.8, 0, 1.6, 2.4).fill(0x2d2a24);
+      const homeX = cx + (i - (count - 1) / 2) * 13;
+      g.x = homeX;
+      g.y = baseY - 4;
+      this.villagerLayer.addChild(g);
+      this.villagers.push({
+        node: g,
+        homeX,
+        baseY: baseY - 4,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.35 + Math.random() * 0.3,
+        range: 10 + Math.random() * 8,
+      });
+    }
+    void node;
+  }
+
+  private drawOverlay(width: number, height: number): void {
+    const palette = PALETTES[dayPhase(new Date().getHours())];
+    this.overlay.clear();
+    if (palette.lit) {
+      this.overlay.rect(0, 0, width, height).fill(0x0a1430, dayPhase(new Date().getHours()) === 'night' ? 0.22 : 0.1);
+    } else {
+      this.overlay.rect(0, 0, width, height).fill(0xffe8b0, 0.02);
+    }
+  }
+
+  private tick(deltaMs: number): void {
+    if (!this.state) return;
+    this.elapsed += deltaMs / 1000;
+    if (this.animations) {
+      for (const villager of this.villagers) {
+        const x = villager.homeX + Math.sin(this.elapsed * villager.speed + villager.phase) * villager.range;
+        villager.node.x = x;
+        villager.node.scale.x = Math.cos(this.elapsed * villager.speed + villager.phase) >= 0 ? 1 : -1;
+        villager.node.y += Math.sin(this.elapsed * 5 + villager.phase) * 0.05;
+      }
+    }
+    if (!this.animations) {
+      this.app?.ticker.stop();
+      this.app?.render();
+    }
+  }
+
+  private applyTickerState(): void {
+    if (!this.app) return;
+    const visible = !document.hidden;
+    if (visible && (this.animations || this.lowPower)) {
+      this.app.ticker.start();
+      this.app.ticker.maxFPS = this.lowPower ? 15 : 30;
+    } else {
+      this.app.ticker.stop();
+      this.app.render();
+    }
+  }
+
+  private attachInput(): void {
+    const canvas = this.canvas;
+    this.visibilityHandler = () => this.applyTickerState();
+    canvas.addEventListener('pointerdown', (event) => {
+      this.dragging = true;
+      this.dragMoved = false;
+      this.dragStartX = event.clientX;
+      this.dragStartScroll = this.scrollX;
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      this.lastPointer.x = event.clientX;
+      this.lastPointer.y = event.clientY;
+      if (!this.dragging) return;
+      const delta = event.clientX - this.dragStartX;
+      if (Math.abs(delta) > 4) this.dragMoved = true;
+      this.setScroll(this.dragStartScroll - delta);
+    });
+    const end = () => {
+      if (this.dragMoved) {
+        this.suppressClick = true;
+        setTimeout(() => (this.suppressClick = false), 60);
+      }
+      this.dragging = false;
+      this.dragMoved = false;
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointerleave', end);
+    canvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      this.setScroll(this.scrollX + (event.deltaX || event.deltaY));
+    }, { passive: false });
+  }
+
+  private lastPointer = { x: 0, y: 0 };
+
+  private setScroll(value: number): void {
+    this.scrollX = Math.max(0, Math.min(value, this.maxScroll));
+    this.stageRoot.x = -this.scrollX;
+    if (!this.animations) this.app?.render();
+  }
+
+  private clampScroll(): void {
+    this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
+    this.stageRoot.x = -this.scrollX;
+  }
+}
+

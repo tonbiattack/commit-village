@@ -1,0 +1,84 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod db;
+mod demo;
+mod error;
+mod game;
+mod github;
+mod panel;
+mod secrets;
+mod settings;
+mod sync;
+mod tray;
+mod views;
+
+use tauri::{Manager, WindowEvent};
+
+use commands::AppState;
+
+pub fn now_ts() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let data_dir = match std::env::var("COMMIT_VILLAGE_DATA_DIR") {
+                Ok(dir) if !dir.trim().is_empty() => std::path::PathBuf::from(dir),
+                _ => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&data_dir)?;
+            let conn = db::open(&data_dir.join("commit-village.db"))?;
+            if std::env::var("COMMIT_VILLAGE_DEMO").as_deref() == Ok("1") {
+                db::set_setting(&conn, "demo_mode", "true")?;
+                db::set_setting(&conn, "onboarding_done", "true")?;
+            }
+            app.manage(AppState::new(conn));
+
+            // The window starts hidden. The frontend reveals it through
+            // `show_window` once the first frame is painted, and this fallback
+            // covers the case where the webview fails to boot.
+            let _ = commands::position_window(&handle);
+            if let Some(window) = app.get_webview_window("main") {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    let _ = window.show();
+                });
+            }
+
+            tray::build(app)?;
+            commands::spawn_scheduler(handle);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::setup_status,
+            commands::save_token,
+            commands::clear_token,
+            commands::switch_account,
+            commands::delete_local_data,
+            commands::list_repositories,
+            commands::set_repository_selection,
+            commands::set_click_through,
+            commands::set_panel_open,
+            commands::set_window_height,
+            commands::update_settings,
+            commands::set_demo_mode,
+            commands::buy_decoration,
+            commands::sync_now,
+            commands::public_settings,
+            commands::active_account_view,
+            commands::show_window,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Commit Village の起動に失敗しました");
+}

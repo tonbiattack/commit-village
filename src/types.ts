@@ -1,0 +1,134 @@
+export interface Account {
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+}
+
+export interface Building {
+  repositoryId: number;
+  owner: string;
+  name: string;
+  fullName: string;
+  language: string | null;
+  level: number;
+  rewardedCommits: number;
+  totalCommits: number;
+  lastActivityAt: number | null;
+  htmlUrl: string | null;
+  private: boolean;
+  nextLevelAt: number;
+  toNextLevel: number;
+}
+
+export interface Wallet {
+  gold: number;
+  perHour: number;
+  lastTickAt: number;
+}
+
+export interface DayCount {
+  date: string;
+  count: number;
+}
+
+export interface Stats {
+  days: DayCount[];
+  today: number;
+  week: number;
+  month: number;
+  total: number;
+  prMerges: number;
+  issuesClosed: number;
+  releases: number;
+  activeRepos: number;
+}
+
+export interface Totals {
+  commitsSeen: number;
+  commitsRewarded: number;
+  buildings: number;
+  events: number;
+}
+
+export interface SyncView {
+  running: boolean;
+  lastSuccessAt: number | null;
+  lastError: string | null;
+  rateRemaining: number | null;
+  rateResetAt: number | null;
+  selectedRepositories: number;
+  availableRepositories: number;
+}
+
+export interface PublicSettings {
+  syncIntervalMinutes: number;
+  includeBranches: boolean;
+  maxReposPerRun: number;
+  clickThrough: boolean;
+  alwaysOnTop: boolean;
+  animations: boolean;
+  lowPower: boolean;
+  maskPrivate: boolean;
+  demoMode: boolean;
+  onboardingDone: boolean;
+  sound: boolean;
+  windowHeight: number;
+}
+
+export interface Decoration {
+  id: string;
+  name: string;
+  cost: number;
+  description: string;
+  owned: boolean;
+}
+
+export interface VillageState {
+  account: Account | null;
+  demo: boolean;
+  hasToken: boolean;
+  buildings: Building[];
+  wallet: Wallet;
+  stats: Stats;
+  totals: Totals;
+  sync: SyncView;
+  settings: PublicSettings;
+  decorations: string[];
+  catalog: Decoration[];
+  generatedAt: number;
+}
+
+export interface AccountRow extends Account {
+  hasToken: boolean;
+}
+
+export interface SetupStatus {
+  demo: boolean;
+  onboardingDone: boolean;
+  active: AccountRow | null;
+  accounts: AccountRow[];
+  hasToken: boolean;
+}
+
+export interface RepoOption {
+  id: number;
+  owner: string;
+  name: string;
+  fullName: string;
+  private: boolean;
+  language: string | null;
+  pushedAt: number | null;
+  selected: boolean;
+  available: boolean;
+}
+
+export interface SyncReport {
+  repositories: number;
+  skippedRepositories: number;
+  commitsSeen: number;
+  commitsRewarded: number;
+  eventsRewarded: number;
+  gold: number;
+  errors: string[];
+  rateLimited: boolean;
+}

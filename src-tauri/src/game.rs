@@ -1,0 +1,618 @@
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::error::{AppError, AppResult};
+use crate::settings::Settings;
+
+/// Offline production is capped at 24 hours. Longer absences do not
+/// retroactively pay out, so leaving the app closed is never punished.
+pub const OFFLINE_CAP_SECS: i64 = 24 * 60 * 60;
+
+/// Gold earned per building level per hour while the app is running or was
+/// running within the offline cap.
+pub const GOLD_PER_LEVEL_HOUR: f64 = 1.0;
+
+/// Cumulative rewarded commits required for levels 1..=6. Beyond level 6 the
+/// requirement grows by roughly 1.5x each level, without a hard cap.
+pub const LEVEL_THRESHOLDS: [i64; 6] = [1, 10, 30, 100, 300, 1000];
+
+#[derive(Debug, Clone)]
+pub struct Rewards {
+    pub commit: i64,
+    pub pr_merge: i64,
+    pub issue_closed: i64,
+    pub release: i64,
+}
+
+impl Rewards {
+    pub fn from_settings(settings: &Settings) -> Self {
+        Self {
+            commit: settings.i64("reward_commit").max(0),
+            pr_merge: settings.i64("reward_pr_merge").max(0),
+            issue_closed: settings.i64("reward_issue_closed").max(0),
+            release: settings.i64("reward_release").max(0),
+        }
+    }
+}
+
+/// Threshold of the *next* level. `level` is the current level (0 = empty).
+pub fn next_threshold(level: i64) -> i64 {
+    if level <= 0 {
+        return LEVEL_THRESHOLDS[0];
+    }
+    if level < LEVEL_THRESHOLDS.len() as i64 {
+        return LEVEL_THRESHOLDS[level as usize];
+    }
+    let base = LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.len() - 1] as f64;
+    let grown = base * 1.5f64.powi((level - (LEVEL_THRESHOLDS.len() as i64 - 1)) as i32);
+    if grown >= i64::MAX as f64 {
+        i64::MAX
+    } else {
+        grown.ceil() as i64
+    }
+}
+
+/// Level for a cumulative rewarded-commit count. Level 0 means "no commits
+/// yet"; level 1 starts at the first commit.
+pub fn level_for(rewarded_commits: i64) -> i64 {
+    if rewarded_commits <= 0 {
+        return 0;
+    }
+    let mut level = 0i64;
+    let mut threshold = LEVEL_THRESHOLDS[0];
+    while rewarded_commits >= threshold && level < 500 {
+        level += 1;
+        threshold = next_threshold(level);
+    }
+    level
+}
+
+pub struct DecorationDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub cost: i64,
+    pub description: &'static str,
+}
+
+pub const DECORATIONS: &[DecorationDef] = &[
+    DecorationDef {
+        id: "lamp",
+        name: "街灯",
+        cost: 300,
+        description: "夜になると村の道を照らす。",
+    },
+    DecorationDef {
+        id: "bench",
+        name: "ベンチ",
+        cost: 450,
+        description: "住民が休むための木のベンチ。",
+    },
+    DecorationDef {
+        id: "tree",
+        name: "記念樹",
+        cost: 700,
+        description: "村の広場に育つ常緑樹。",
+    },
+    DecorationDef {
+        id: "well",
+        name: "井戸",
+        cost: 900,
+        description: "石積みの井戸。村の水源になる。",
+    },
+    DecorationDef {
+        id: "fountain",
+        name: "噴水",
+        cost: 1800,
+        description: "水が循環する広場の噴水。",
+    },
+    DecorationDef {
+        id: "statue",
+        name: "記念像",
+        cost: 3000,
+        description: "最初のコミットを記念する像。",
+    },
+    DecorationDef {
+        id: "gate",
+        name: "村の門",
+        cost: 5000,
+        description: "村の入口に立つ木の門。",
+    },
+];
+
+pub fn decoration(id: &str) -> Option<&'static DecorationDef> {
+    DECORATIONS.iter().find(|d| d.id == id)
+}
+
+pub fn ensure_building(
+    conn: &Connection,
+    repository_id: i64,
+    language: Option<&str>,
+) -> AppResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO buildings (repository_id, language, level, rewarded_commits)
+         VALUES (?1, ?2, 0, 0)",
+        params![repository_id, language],
+    )?;
+    Ok(())
+}
+
+pub fn recompute_level(conn: &Connection, repository_id: i64) -> AppResult<i64> {
+    let rewarded: i64 = conn.query_row(
+        "SELECT rewarded_commits FROM buildings WHERE repository_id = ?1",
+        params![repository_id],
+        |row| row.get(0),
+    )?;
+    let level = level_for(rewarded);
+    conn.execute(
+        "UPDATE buildings SET level = ?1 WHERE repository_id = ?2",
+        params![level, repository_id],
+    )?;
+    Ok(level)
+}
+
+/// Records an activity event and awards gold exactly once.
+///
+/// The event row, the ledger row and the wallet update happen in the caller's
+/// transaction. Re-inserting the same `event_key` (same commit SHA, same PR
+/// merge, same issue close, same release) is a no-op.
+#[allow(clippy::too_many_arguments)]
+pub fn record_event(
+    conn: &Connection,
+    account_id: &str,
+    repository_id: i64,
+    event_key: &str,
+    kind: &str,
+    occurred_at: i64,
+    gold: i64,
+    title: Option<&str>,
+    number: Option<i64>,
+    now: i64,
+) -> AppResult<bool> {
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO activity_events
+             (event_key, repository_id, kind, number, title, occurred_at, gold, rewarded)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+        params![
+            event_key,
+            repository_id,
+            kind,
+            number,
+            title,
+            occurred_at,
+            gold
+        ],
+    )?;
+    if inserted == 0 {
+        return Ok(false);
+    }
+
+    let rewarded = conn.execute(
+        "INSERT OR IGNORE INTO reward_ledger
+             (event_key, repository_id, kind, gold, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![event_key, repository_id, kind, gold, now],
+    )?;
+    if rewarded == 0 {
+        return Ok(false);
+    }
+
+    conn.execute(
+        "UPDATE wallet SET gold = gold + ?1 WHERE account_id = ?2",
+        params![gold, account_id],
+    )?;
+    conn.execute(
+        "UPDATE activity_events SET rewarded = 1 WHERE event_key = ?1",
+        params![event_key],
+    )?;
+
+    if kind == "commit" {
+        ensure_building(conn, repository_id, None)?;
+        conn.execute(
+            "UPDATE buildings
+             SET rewarded_commits = rewarded_commits + 1,
+                 last_growth_at = MAX(COALESCE(last_growth_at, 0), ?1)
+             WHERE repository_id = ?2",
+            params![occurred_at, repository_id],
+        )?;
+        recompute_level(conn, repository_id)?;
+    }
+
+    Ok(true)
+}
+
+/// Total gold per hour from all owned buildings.
+pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
+    let total_levels: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(b.level), 0)
+         FROM buildings b
+         JOIN repositories r ON r.id = b.repository_id
+         WHERE r.account_id = ?1 AND r.selected = 1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    Ok(total_levels as f64 * GOLD_PER_LEVEL_HOUR)
+}
+
+/// Applies offline/online production up to now.
+///
+/// * Elapsed time is clamped to `[0, 24h]`, so a clock rollback pays nothing
+///   and a long shutdown does not accumulate more than one day.
+/// * The rate used for the elapsed window is the rate stored at the previous
+///   tick, so growth from a sync that just happened is not paid retroactively.
+/// * The wallet is the single source of truth; restarting cannot pay twice.
+pub fn tick_production(conn: &Connection, account_id: &str, now: i64) -> AppResult<i64> {
+    let row: Option<(i64, i64, f64)> = conn
+        .query_row(
+            "SELECT gold, last_tick_at, last_tick_rate FROM wallet WHERE account_id = ?1",
+            params![account_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((_gold, last_tick_at, last_tick_rate)) = row else {
+        return Ok(0);
+    };
+
+    let elapsed = (now - last_tick_at).clamp(0, OFFLINE_CAP_SECS);
+    let earned = ((last_tick_rate.max(0.0) * elapsed as f64) / 3600.0).floor() as i64;
+    let new_rate = current_rate(conn, account_id)?;
+
+    conn.execute(
+        "UPDATE wallet SET gold = gold + ?1, last_tick_at = ?2, last_tick_rate = ?3
+         WHERE account_id = ?4",
+        params![earned, now, new_rate, account_id],
+    )?;
+    Ok(earned)
+}
+
+pub fn buy_decoration(conn: &Connection, account_id: &str, id: &str, now: i64) -> AppResult<i64> {
+    let def = decoration(id).ok_or_else(|| AppError::msg("その装飾は存在しません"))?;
+    let owned: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM decorations WHERE account_id = ?1 AND decoration_id = ?2",
+        params![account_id, id],
+        |row| row.get(0),
+    )?;
+    if owned > 0 {
+        return Err(AppError::msg("その装飾はすでに解放済みです"));
+    }
+    let gold: i64 = conn.query_row(
+        "SELECT gold FROM wallet WHERE account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    if gold < def.cost {
+        return Err(AppError::msg(format!(
+            "ゴールドが足りません（必要 {}G / 所持 {}G）",
+            def.cost, gold
+        )));
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE wallet SET gold = gold - ?1 WHERE account_id = ?2",
+        params![def.cost, account_id],
+    )?;
+    tx.execute(
+        "INSERT INTO decorations (account_id, decoration_id, purchased_at) VALUES (?1, ?2, ?3)",
+        params![account_id, id, now],
+    )?;
+    tx.commit()?;
+    Ok(gold - def.cost)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn seed_repo(conn: &Connection, account: &str, id: i64) -> AppResult<()> {
+        conn.execute(
+            "INSERT INTO repositories
+                (id, account_id, owner, name, full_name, language, private, default_branch,
+                 html_url, pushed_at, selected, available, added_at)
+             VALUES (?1, ?2, 'o', 'n', 'o/n', 'Go', 0, 'main', 'https://github.com/o/n', 0, 1, 1, 0)",
+            params![id, account],
+        )?;
+        ensure_building(conn, id, Some("Go"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn levels_follow_the_spec_thresholds() {
+        assert_eq!(level_for(0), 0);
+        assert_eq!(level_for(1), 1);
+        assert_eq!(level_for(9), 1);
+        assert_eq!(level_for(10), 2);
+        assert_eq!(level_for(29), 2);
+        assert_eq!(level_for(30), 3);
+        assert_eq!(level_for(100), 4);
+        assert_eq!(level_for(300), 5);
+        assert_eq!(level_for(1000), 6);
+        assert_eq!(level_for(1500), 7);
+        assert_eq!(level_for(2250), 8);
+    }
+
+    #[test]
+    fn level_thresholds_never_shrink_and_do_not_overflow() {
+        let mut prev = 0;
+        for level in 0..80 {
+            let t = next_threshold(level);
+            assert!(t > prev, "threshold at level {level} must grow");
+            prev = t;
+        }
+        assert_eq!(next_threshold(500), i64::MAX);
+    }
+
+    #[test]
+    fn duplicate_event_awards_gold_once() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        seed_repo(&conn, "octocat", 1).unwrap();
+        let rewards = Rewards {
+            commit: 10,
+            pr_merge: 50,
+            issue_closed: 30,
+            release: 200,
+        };
+
+        let first = record_event(
+            &conn,
+            "octocat",
+            1,
+            "commit:1:abc",
+            "commit",
+            100,
+            10,
+            None,
+            None,
+            100,
+        )
+        .unwrap();
+        let second = record_event(
+            &conn,
+            "octocat",
+            1,
+            "commit:1:abc",
+            "commit",
+            100,
+            10,
+            None,
+            None,
+            200,
+        )
+        .unwrap();
+        assert!(first);
+        assert!(!second);
+
+        let gold: i64 = conn
+            .query_row(
+                "SELECT gold FROM wallet WHERE account_id='octocat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let ledger: i64 = conn
+            .query_row("SELECT COUNT(*) FROM reward_ledger", [], |r| r.get(0))
+            .unwrap();
+        let rewarded_commits: i64 = conn
+            .query_row(
+                "SELECT rewarded_commits FROM buildings WHERE repository_id=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gold, 10);
+        assert_eq!(ledger, 1);
+        assert_eq!(rewarded_commits, 1);
+        assert_eq!(rewards.commit, 10);
+    }
+
+    #[test]
+    fn pr_issue_and_release_rewards_do_not_grow_buildings() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        seed_repo(&conn, "octocat", 1).unwrap();
+
+        record_event(
+            &conn,
+            "octocat",
+            1,
+            "pr:1:7:merged",
+            "pr_merge",
+            100,
+            50,
+            Some("PR"),
+            Some(7),
+            100,
+        )
+        .unwrap();
+        record_event(
+            &conn,
+            "octocat",
+            1,
+            "issue:1:9:closed",
+            "issue_closed",
+            110,
+            30,
+            Some("Issue"),
+            Some(9),
+            110,
+        )
+        .unwrap();
+        record_event(
+            &conn,
+            "octocat",
+            1,
+            "release:1:3",
+            "release",
+            120,
+            200,
+            Some("v1"),
+            None,
+            120,
+        )
+        .unwrap();
+
+        let gold: i64 = conn
+            .query_row(
+                "SELECT gold FROM wallet WHERE account_id='octocat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let rewarded_commits: i64 = conn
+            .query_row(
+                "SELECT rewarded_commits FROM buildings WHERE repository_id=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gold, 280);
+        assert_eq!(rewarded_commits, 0);
+    }
+
+    #[test]
+    fn offline_production_is_capped_and_uses_stored_rate() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        seed_repo(&conn, "octocat", 1).unwrap();
+        record_event(
+            &conn,
+            "octocat",
+            1,
+            "commit:1:a",
+            "commit",
+            0,
+            10,
+            None,
+            None,
+            0,
+        )
+        .unwrap();
+        let rate = current_rate(&conn, "octocat").unwrap();
+        assert_eq!(rate, 1.0);
+        conn.execute(
+            "UPDATE wallet SET last_tick_at = 0, last_tick_rate = 1.0, gold = 0 WHERE account_id='octocat'",
+            [],
+        ).unwrap();
+
+        // 25 hours later pays at most 24 hours.
+        let earned = tick_production(&conn, "octocat", 25 * 3600).unwrap();
+        assert_eq!(earned, 24);
+        let gold: i64 = conn
+            .query_row(
+                "SELECT gold FROM wallet WHERE account_id='octocat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gold, 24);
+
+        // A clock rollback pays zero and does not get stuck in the future.
+        let earned = tick_production(&conn, "octocat", 10).unwrap();
+        assert_eq!(earned, 0);
+        let last_tick: i64 = conn
+            .query_row("SELECT last_tick_at FROM wallet", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(last_tick, 10);
+    }
+
+    #[test]
+    fn new_buildings_do_not_pay_for_past_time() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        seed_repo(&conn, "octocat", 1).unwrap();
+        record_event(
+            &conn,
+            "octocat",
+            1,
+            "commit:1:a",
+            "commit",
+            0,
+            10,
+            None,
+            None,
+            0,
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE wallet SET last_tick_at = 0, last_tick_rate = 0, gold = 0",
+            [],
+        )
+        .unwrap();
+        // No production at the previous tick, even though a level now exists.
+        let earned = tick_production(&conn, "octocat", 3600).unwrap();
+        assert_eq!(earned, 0);
+        let rate: f64 = conn
+            .query_row("SELECT last_tick_rate FROM wallet", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rate, 1.0);
+    }
+
+    #[test]
+    fn decoration_purchase_validates_funds_and_ownership() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        let err = buy_decoration(&conn, "octocat", "lamp", 0).unwrap_err();
+        assert!(err.to_string().contains("ゴールドが足りません"));
+        conn.execute(
+            "UPDATE wallet SET gold = 1000 WHERE account_id='octocat'",
+            [],
+        )
+        .unwrap();
+        let left = buy_decoration(&conn, "octocat", "lamp", 0).unwrap();
+        assert_eq!(left, 700);
+        let err = buy_decoration(&conn, "octocat", "lamp", 0).unwrap_err();
+        assert!(err.to_string().contains("すでに解放済み"));
+    }
+
+    #[test]
+    fn balance_simulation_for_10_100_1000_commits_per_day() {
+        for per_day in [10i64, 100, 1000] {
+            let conn = db::open_memory().unwrap();
+            db::ensure_account(&conn, "octocat", None, None).unwrap();
+            let repo_count = 100;
+            for repo in 0..repo_count {
+                seed_repo(&conn, "octocat", repo).unwrap();
+            }
+            let days = 365;
+            let tx = conn.unchecked_transaction().unwrap();
+            for day in 0..days {
+                for i in 0..per_day {
+                    let repo = (day * per_day + i) % repo_count;
+                    let key = format!("commit:{repo}:{day}-{i}");
+                    record_event(
+                        &tx,
+                        "octocat",
+                        repo,
+                        &key,
+                        "commit",
+                        day * 86400,
+                        10,
+                        None,
+                        None,
+                        day * 86400,
+                    )
+                    .unwrap();
+                }
+            }
+            tx.commit().unwrap();
+
+            let total: i64 = conn
+                .query_row("SELECT COUNT(*) FROM reward_ledger", [], |r| r.get(0))
+                .unwrap();
+            let gold: i64 = conn
+                .query_row("SELECT gold FROM wallet", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(total, per_day * days);
+            assert_eq!(gold, per_day * days * 10);
+            assert!(gold > 0 && gold < i64::MAX / 2);
+
+            let max_level: i64 = conn
+                .query_row("SELECT MAX(level) FROM buildings", [], |r| r.get(0))
+                .unwrap();
+            assert!(max_level >= 1, "buildings should grow for {per_day}/day");
+            if per_day == 1000 {
+                assert!(max_level >= 4, "1000/day should reach a high level");
+            }
+        }
+    }
+}
