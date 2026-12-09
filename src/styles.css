@@ -1024,3 +1024,54 @@ label.toggle input:checked::after {
   gap: 6px;
   margin-top: 8px;
 }
+
+/* Daily history, timelapse badge and share export ------------------------- */
+
+.history {
+  display: grid;
+  gap: 6px;
+}
+
+.sparkline {
+  width: 100%;
+  height: 64px;
+  overflow: visible;
+}
+
+.sparkline polyline {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sparkline .spark-gold {
+  stroke: #f5c44c;
+}
+
+.sparkline .spark-commits {
+  stroke: #6fb3ff;
+  opacity: 0.75;
+}
+
+.timelapse-label {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: 6;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.84);
+  color: #e9eef5;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.timelapse-label.hidden {
+  display: none;
+}

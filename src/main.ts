@@ -4,9 +4,10 @@ import * as api from "./api";
 import { pickNewActivity } from "./activity";
 import { commitsToNext, stageFor } from "./stage";
 import { formatGold, formatRate, relativeTime } from "./format";
+import { frameState } from "./history";
 import { Panel } from "./panels";
 import { Sfx } from "./sound";
-import type { Building, SyncReport, VillageState } from "./types";
+import type { Building, Snapshot, SyncReport, VillageState } from "./types";
 import { VillageRenderer } from "./village";
 
 const $ = <T extends HTMLElement>(selector: string): T => {
@@ -28,6 +29,7 @@ const toast = $<HTMLElement>("#toast");
 const quest = $<HTMLElement>("#quest");
 const newRepos = $<HTMLButtonElement>("#new-repos");
 const stageChip = $<HTMLElement>("#stage");
+const timelapseLabel = $<HTMLElement>("#timelapse-label");
 
 let state: VillageState | null = null;
 let rendererReady = false;
@@ -251,6 +253,102 @@ const panel = new Panel($("#panel"), $("#panel-title"), $("#panel-body"), {
   },
 });
 
+
+let timelapseTimer = 0;
+let timelapseFrames: Snapshot[] = [];
+let timelapseIndex = 0;
+
+function stopTimelapse(): void {
+  if (timelapseTimer) {
+    window.clearInterval(timelapseTimer);
+    timelapseTimer = 0;
+  }
+  timelapseLabel.classList.add("hidden");
+  if (state) {
+    updateHud(state);
+    if (rendererReady) renderer.update(state);
+  }
+}
+
+async function playTimelapse(): Promise<void> {
+  if (timelapseTimer) {
+    stopTimelapse();
+    return;
+  }
+  if (!state) return;
+  try {
+    const frames = await api.growthHistory(120);
+    if (frames.length < 2) {
+      showToast("履歴が1日分しかありません。明日また開くと動きます。");
+      return;
+    }
+    timelapseFrames = frames;
+    timelapseIndex = 0;
+    timelapseLabel.classList.remove("hidden");
+    const step = () => {
+      const base = state;
+      const frame = timelapseFrames[timelapseIndex];
+      if (!base || !frame) {
+        stopTimelapse();
+        return;
+      }
+      const view = frameState(base, frame);
+      timelapseLabel.textContent = `${frame.day} · ${view.buildings.length}棟 · ${formatGold(frame.gold)} G`;
+      gold.textContent = formatGold(frame.gold);
+      buildings.textContent = String(view.buildings.length);
+      if (rendererReady) renderer.update(view);
+      timelapseIndex += 1;
+      if (timelapseIndex >= timelapseFrames.length) {
+        window.clearInterval(timelapseTimer);
+        timelapseTimer = 0;
+        window.setTimeout(() => {
+          if (!timelapseTimer) stopTimelapse();
+        }, 1500);
+      }
+    };
+    step();
+    timelapseTimer = window.setInterval(step, 620);
+  } catch (error) {
+    showToast(api.errorMessage(error), "error");
+  }
+}
+
+async function saveVillageImage(): Promise<void> {
+  if (!state) return;
+  const canvas = renderer.snapshotCanvas();
+  if (!canvas) {
+    showToast("描画の準備ができていません", "error");
+    return;
+  }
+  try {
+    const dpr = window.devicePixelRatio || 1;
+    const header = Math.round(82 * dpr);
+    const out = document.createElement("canvas");
+    out.width = canvas.width;
+    out.height = canvas.height + header;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle = "#0f1720";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(canvas, 0, header);
+    ctx.fillStyle = "#f6f1e7";
+    ctx.font = `600 ${Math.round(22 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
+    ctx.fillText("Commit Village", 24 * dpr, 34 * dpr);
+    ctx.fillStyle = "#9fb0c0";
+    ctx.font = `${Math.round(13 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
+    const who = state.account ? `@${state.account.login}` : "デモ";
+    ctx.fillText(
+      `${who} · 建物 ${state.buildings.length}棟 · ${formatGold(state.wallet.gold)} G · ${new Date().toLocaleDateString("ja-JP")}`,
+      24 * dpr,
+      58 * dpr,
+    );
+    const path = await api.saveVillageImage(out.toDataURL("image/png"));
+    showToast(`画像を保存しました: ${path}`);
+  } catch (error) {
+    showToast(api.errorMessage(error), "error");
+  }
+}
+
 async function boot(): Promise<void> {
   try {
     await Promise.race([
@@ -364,6 +462,9 @@ scene.addEventListener("pointerdown", (event) => {
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") panel.close();
 });
+
+window.addEventListener("cv:timelapse", () => void playTimelapse());
+window.addEventListener("cv:save-image", () => void saveVillageImage());
 
 void boot();
 

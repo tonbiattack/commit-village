@@ -146,6 +146,7 @@ export class VillageRenderer {
       resizeTo: this.container,
       backgroundAlpha: 0,
       antialias: true,
+      preserveDrawingBuffer: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
       powerPreference: 'low-power',
@@ -162,6 +163,13 @@ export class VillageRenderer {
     this.resizeObserver.observe(this.container);
     document.addEventListener('visibilitychange', this.visibilityHandler);
     this.resize();
+  }
+
+  /** Snapshot uses the on-screen canvas so the image keeps the exact framing. */
+  snapshotCanvas(): HTMLCanvasElement | null {
+    if (!this.app) return null;
+    this.app.render();
+    return this.app.canvas as HTMLCanvasElement;
   }
 
   destroy(): void {
@@ -405,6 +413,13 @@ export class VillageRenderer {
     const width = this.sceneWidth;
     const height = this.sceneHeight;
     if (width === 0 || height === 0) return;
+    // Layout is also called on resize, so every visual layer is rebuilt from
+    // scratch here; otherwise houses and villagers would be drawn twice.
+    this.clearLayer(this.buildingLayer);
+    this.clearLayer(this.decoLayer);
+    this.clearLayer(this.villagerLayer);
+    this.houses = [];
+    this.villagers = [];
     this.tint = seasonalTint(seasonOf(new Date().getMonth() + 1));
     this.drawSky(width, height);
     this.drawGround(width, height);
