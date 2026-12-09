@@ -226,6 +226,10 @@ const panel = new Panel($("#panel"), $("#panel-title"), $("#panel-body"), {
   },
   toast: showToast,
   refresh,
+  onFocusRepository(repositoryId) {
+    if (rendererReady) renderer.focus(repositoryId);
+    panel.close();
+  },
 });
 
 async function boot(): Promise<void> {
@@ -342,5 +346,6 @@ window.addEventListener("keydown", (event) => {
 });
 
 void boot();
+
 
 
