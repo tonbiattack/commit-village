@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod achievements;
+mod agent_events;
 mod commands;
 mod db;
 mod demo;
@@ -38,7 +39,7 @@ pub fn run() {
                 db::set_setting(&conn, "demo_mode", "true")?;
                 db::set_setting(&conn, "onboarding_done", "true")?;
             }
-            app.manage(AppState::new(conn));
+            app.manage(AppState::new(conn, data_dir.clone()));
 
             // The window starts hidden. The frontend reveals it through
             // `show_window` once the first frame is painted, and this fallback

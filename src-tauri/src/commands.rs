@@ -21,6 +21,8 @@ use crate::views::{self, AccountView, PublicSettings, RuntimeSync, VillageState}
 
 pub struct AppState {
     pub db: Mutex<Connection>,
+    /// Directory holding the database and the agent event inbox.
+    pub data_dir: std::path::PathBuf,
     pub demo: Mutex<Option<Connection>>,
     pub syncing: std::sync::atomic::AtomicBool,
     pub panel_open: std::sync::atomic::AtomicBool,
@@ -28,9 +30,10 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(conn: Connection) -> Self {
+    pub fn new(conn: Connection, data_dir: std::path::PathBuf) -> Self {
         Self {
             db: Mutex::new(conn),
+            data_dir,
             demo: Mutex::new(None),
             syncing: std::sync::atomic::AtomicBool::new(false),
             panel_open: std::sync::atomic::AtomicBool::new(false),
@@ -1227,13 +1230,28 @@ pub fn spawn_scheduler(app: AppHandle) {
             if let Err(error) = scheduler_tick(&app) {
                 eprintln!("同期スケジューラ: {error}");
             }
-            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_secs(2));
         }
     });
 }
 
 fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
+    // Local agent events are cheap to read, so they are applied on every tick
+    // even while a network sync is in flight.
+    {
+        let data_dir = state.data_dir.clone();
+        let conn = lock(&state.db);
+        if let Ok(Some(account)) = active_account(&conn) {
+            let now = crate::now_ts();
+            let applied = crate::agent_events::poll(&conn, &account, &data_dir, now)?;
+            let expired = crate::agent_events::expire(&conn, &account, now)?;
+            if applied > 0 || expired > 0 {
+                drop(conn);
+                notify(app);
+            }
+        }
+    }
     if state.syncing.load(Ordering::SeqCst) {
         return Ok(());
     }

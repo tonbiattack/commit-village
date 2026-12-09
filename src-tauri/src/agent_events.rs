@@ -1,0 +1,270 @@
+//! Local event inbox for AI agents.
+//!
+//! DeepSeek Harness and other tools cannot call into the desktop app, so the
+//! app watches a small file instead: every line in `<data dir>/agent-events.jsonl`
+//! is one JSON object describing an agent's state. The village applies the new
+//! lines on the scheduler tick, so an agent that reports `working` is shown at
+//! its desk without the user touching the app.
+//!
+//! Nothing here listens on a socket, and nothing is sent anywhere: the file is
+//! local, plain text and fully under the user's control.
+
+use std::fs;
+use std::path::Path;
+
+use rusqlite::{params, Connection};
+
+use crate::error::AppResult;
+use crate::now_ts;
+
+pub const EVENT_FILE: &str = "agent-events.jsonl";
+/// A `working` agent that stops sending events for this long is put to rest.
+pub const AGENT_TIMEOUT_SECS: i64 = 15 * 60;
+/// Safety valve: never apply more than this many lines in one tick.
+pub const MAX_EVENTS_PER_TICK: usize = 500;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentEvent {
+    pub id: String,
+    pub agent: String,
+    pub repository: Option<String>,
+    pub status: String,
+    pub at: i64,
+}
+
+/// Accepts the English state names plus the Japanese labels used by the UI.
+pub fn normalize_status(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_lowercase().as_str() {
+        "working" | "作業中" | "active" | "running" => Some("working"),
+        "idle" | "待機" | "待機中" | "waiting" => Some("idle"),
+        "resting" | "休憩" | "休憩中" | "rest" => Some("resting"),
+        _ => None,
+    }
+}
+
+/// Parses one JSON line. The `at` timestamp is optional and defaults to now.
+pub fn parse_line(line: &str) -> Result<AgentEvent, String> {
+    let value: serde_json::Value = serde_json::from_str(line.trim())
+        .map_err(|error| format!("JSON として読めません: {error}"))?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|item| item.as_str())
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+    };
+    let id = text("id").ok_or("id がありません")?;
+    let agent = text("agent").ok_or("agent がありません")?;
+    let status = text("status")
+        .and_then(|raw| normalize_status(&raw).map(str::to_string))
+        .ok_or("status は working / idle / resting のいずれかにしてください")?;
+    let repository = text("repository");
+    let at = value
+        .get("at")
+        .and_then(|item| item.as_i64())
+        .filter(|item| *item > 0)
+        .unwrap_or_else(now_ts);
+    Ok(AgentEvent {
+        id,
+        agent,
+        repository,
+        status,
+        at,
+    })
+}
+
+/// Applies one event. Returns `false` when the id was already applied.
+pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> AppResult<bool> {
+    let seen: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM agent_events_applied WHERE id = ?1",
+        params![event.id],
+        |row| row.get(0),
+    )?;
+    if seen > 0 {
+        return Ok(false);
+    }
+
+    let repository_id: Option<i64> = match event.repository.as_deref() {
+        Some(name) => conn
+            .query_row(
+                "SELECT id FROM repositories WHERE account_id = ?1 AND full_name = ?2 COLLATE NOCASE",
+                params![account, name],
+                |row| row.get(0),
+            )
+            .ok(),
+        None => None,
+    };
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM villager_agents WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE",
+            params![account, event.agent],
+            |row| row.get(0),
+        )
+        .ok();
+    match existing {
+        Some(agent_id) => {
+            conn.execute(
+                "UPDATE villager_agents
+                 SET status = ?1, last_seen_at = ?2,
+                     repository_id = COALESCE(?3, repository_id)
+                 WHERE id = ?4",
+                params![event.status, now, repository_id, agent_id],
+            )?;
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO villager_agents
+                     (account_id, name, status, repository_id, created_at, last_seen_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![account, event.agent, event.status, repository_id, now],
+            )?;
+        }
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO agent_events_applied (id, applied_at) VALUES (?1, ?2)",
+        params![event.id, now],
+    )?;
+    Ok(true)
+}
+
+/// Reads the inbox and applies every valid line. Processed lines are cleared so
+/// the file cannot grow forever; a crash before the clear is safe because the
+/// applied-id table makes a replay a no-op.
+pub fn poll(conn: &Connection, account: &str, data_dir: &Path, now: i64) -> AppResult<usize> {
+    let path = data_dir.join(EVENT_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    let mut lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.len() > MAX_EVENTS_PER_TICK {
+        lines = lines.split_off(lines.len() - MAX_EVENTS_PER_TICK);
+    }
+    let mut applied = 0;
+    for line in lines {
+        if let Ok(event) = parse_line(line) {
+            if apply(conn, account, &event, now)? {
+                applied += 1;
+            }
+        }
+    }
+    let _ = fs::remove_file(&path);
+    Ok(applied)
+}
+
+/// Puts `working` agents to rest when their events went quiet.
+pub fn expire(conn: &Connection, account: &str, now: i64) -> AppResult<usize> {
+    let cutoff = now - AGENT_TIMEOUT_SECS;
+    let changed = conn.execute(
+        "UPDATE villager_agents SET status = 'idle'
+         WHERE account_id = ?1 AND status = 'working'
+           AND last_seen_at > 0 AND last_seen_at < ?2",
+        params![account, cutoff],
+    )?;
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn conn() -> Connection {
+        let conn = db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO accounts (id, login, created_at) VALUES ('1', 'tester', 0)",
+            [],
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn statuses_accept_english_and_japanese() {
+        assert_eq!(normalize_status("Working"), Some("working"));
+        assert_eq!(normalize_status("作業中"), Some("working"));
+        assert_eq!(normalize_status("休憩中"), Some("resting"));
+        assert_eq!(normalize_status("idle"), Some("idle"));
+        assert_eq!(normalize_status("unknown"), None);
+    }
+
+    #[test]
+    fn parses_valid_and_rejects_invalid_lines() {
+        let event =
+            parse_line(r#"{"id":"e1","agent":"Claude","status":"作業中","repository":"a/b"}"#)
+                .unwrap();
+        assert_eq!(event.status, "working");
+        assert_eq!(event.repository.as_deref(), Some("a/b"));
+        assert!(parse_line("not json").is_err());
+        assert!(parse_line(r#"{"agent":"Claude","status":"idle"}"#).is_err());
+        assert!(parse_line(r#"{"id":"e1","agent":"Claude","status":"sleeping"}"#).is_err());
+    }
+
+    #[test]
+    fn apply_creates_then_updates_and_dedupes() {
+        let conn = conn();
+        let first = parse_line(r#"{"id":"e1","agent":"Claude","status":"working"}"#).unwrap();
+        assert!(apply(&conn, "1", &first, 100).unwrap());
+        // Replaying the same id must not duplicate the agent.
+        assert!(!apply(&conn, "1", &first, 100).unwrap());
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM villager_agents", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+
+        let second = parse_line(r#"{"id":"e2","agent":"claude","status":"resting"}"#).unwrap();
+        assert!(apply(&conn, "1", &second, 200).unwrap());
+        let (status, seen): (String, i64) = conn
+            .query_row(
+                "SELECT status, last_seen_at FROM villager_agents",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "resting");
+        assert_eq!(seen, 200);
+    }
+
+    #[test]
+    fn stale_working_agents_fall_asleep() {
+        let conn = conn();
+        let event = parse_line(r#"{"id":"e1","agent":"Claude","status":"working"}"#).unwrap();
+        apply(&conn, "1", &event, 1_000).unwrap();
+        assert_eq!(
+            expire(&conn, "1", 1_000 + AGENT_TIMEOUT_SECS - 1).unwrap(),
+            0
+        );
+        assert_eq!(
+            expire(&conn, "1", 1_000 + AGENT_TIMEOUT_SECS + 1).unwrap(),
+            1
+        );
+        let status: String = conn
+            .query_row("SELECT status FROM villager_agents", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(status, "idle");
+    }
+
+    #[test]
+    fn poll_reads_the_inbox_and_clears_it() {
+        let conn = conn();
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("cv-events-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(EVENT_FILE),
+            "{\"id\":\"e1\",\"agent\":\"Claude\",\"status\":\"working\"}\n{broken\n",
+        )
+        .unwrap();
+        assert_eq!(poll(&conn, "1", &dir, 100).unwrap(), 1);
+        assert_eq!(poll(&conn, "1", &dir, 200).unwrap(), 0);
+        assert!(!dir.join(EVENT_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
