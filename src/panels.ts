@@ -1,9 +1,11 @@
 import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
+import { KIND_OPTIONS, kindLabel } from "./kinds";
 import { LANDMARKS } from "./landmarks";
 import type {
   Achievement,
   Building,
+  BuildingKind,
   Decoration,
   RepoOption,
   SetupStatus,
@@ -568,6 +570,52 @@ export class Panel {
           `追跡コミットの累計が増えると特別な建物が建ちます（現在 ${state.totals.commitsSeen.toLocaleString("ja-JP")} コミット）。`,
         ),
         landmarkRows,
+      ),
+    );
+
+    // Building kinds -------------------------------------------------------
+    const kindRows = h("div", { class: "kind-list" });
+    for (const building of state.buildings) {
+      const select = document.createElement("select");
+      select.className = "kind-select";
+      select.setAttribute("aria-label", `${building.name} の建物の種類`);
+      const options: Array<{ value: string; label: string }> = [
+        { value: "", label: `自動（${kindLabel(building.kind)}）` },
+        ...KIND_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+      ];
+      for (const option of options) {
+        const node = document.createElement("option");
+        node.value = option.value;
+        node.textContent = option.label;
+        node.selected = option.value === ""
+          ? !building.kindManual
+          : building.kindManual && option.value === building.kind;
+        select.append(node);
+      }
+      select.addEventListener("change", () => {
+        void this.run(async () => {
+          const value = select.value === "" ? null : (select.value as BuildingKind);
+          await api.setBuildingKind(building.repositoryId, value);
+          this.hooks.toast("建物の外観を変更しました");
+          await this.hooks.refresh();
+          await this.reload();
+        });
+      });
+      kindRows.append(
+        h("div", { class: "kind-row" }, h("span", { class: "kind-name" }, building.name), select),
+      );
+    }
+    sections.push(
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "建物の種類"),
+        h(
+          "p",
+          { class: "muted" },
+          "言語と名前に合わせて外観を自動で決めます。違う見た目にしたいときだけ選び直してください。",
+        ),
+        kindRows,
       ),
     );
 

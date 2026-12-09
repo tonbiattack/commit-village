@@ -7,6 +7,7 @@ mod demo;
 mod error;
 mod game;
 mod github;
+mod kinds;
 mod panel;
 mod secrets;
 mod settings;
@@ -77,6 +78,7 @@ pub fn run() {
             commands::set_demo_mode,
             commands::buy_decoration,
             commands::set_balance_preset,
+            commands::set_building_kind,
             commands::claim_daily_bonus,
             commands::sync_now,
             commands::public_settings,

@@ -35,6 +35,10 @@ pub struct BuildingView {
     pub private: bool,
     pub next_level_at: i64,
     pub to_next_level: i64,
+    /// Effective look: manual override or the automatic guess.
+    pub kind: String,
+    /// True when the user picked the kind themselves.
+    pub kind_manual: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -296,9 +300,10 @@ pub fn build_state(
                 (SELECT COUNT(*) FROM commits c WHERE c.repository_id = r.id),
                 (SELECT MAX(e.occurred_at) FROM activity_events e WHERE e.repository_id = r.id),
                 r.html_url, r.private,
-                b.last_growth_at
+                b.last_growth_at, k.kind
          FROM buildings b
          JOIN repositories r ON r.id = b.repository_id
+         LEFT JOIN building_kinds k ON k.repository_id = b.repository_id
          WHERE r.account_id = ?1 AND r.selected = 1
          ORDER BY b.level DESC, r.full_name ASC",
     )?;
@@ -311,6 +316,15 @@ pub fn build_state(
         let rewarded: i64 = row.get(6)?;
         let level = game::level_for(rewarded, growth_scale);
         let next = next_threshold(level, growth_scale);
+        let language: Option<String> = row.get(4)?;
+        let manual: Option<String> = row.get(12)?;
+        let auto = crate::kinds::classify(language.as_deref(), &name);
+        let kind_manual = manual.as_deref().is_some_and(crate::kinds::valid);
+        let kind = if kind_manual {
+            manual.unwrap_or_else(|| auto.to_string())
+        } else {
+            auto.to_string()
+        };
         Ok(BuildingView {
             repository_id: row.get(0)?,
             owner: if masked { "非公開".into() } else { owner },
@@ -324,7 +338,7 @@ pub fn build_state(
             } else {
                 full_name
             },
-            language: row.get(4)?,
+            language,
             level,
             rewarded_commits: rewarded,
             total_commits: row.get(7)?,
@@ -335,6 +349,8 @@ pub fn build_state(
             private: private == 1,
             next_level_at: next,
             to_next_level: (next - rewarded).max(0),
+            kind,
+            kind_manual,
         })
     })?;
     let mut buildings = Vec::new();
@@ -678,6 +694,39 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].repository, "非公開リポジトリ");
         assert!(events[0].title.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn manual_kind_override_wins_over_the_guess() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        crate::game::ensure_building(&conn, 2, Some("TypeScript"))?;
+        let runtime = RuntimeSync::default();
+
+        let auto = build_state(&conn, "a", false, false, &runtime)?;
+        let building = auto
+            .buildings
+            .iter()
+            .find(|building| building.repository_id == 2)
+            .expect("building");
+        assert_eq!(building.kind, "shop");
+        assert!(!building.kind_manual);
+        let level = building.level;
+
+        conn.execute(
+            "INSERT INTO building_kinds (repository_id, kind) VALUES (2, 'arcade')",
+            [],
+        )?;
+        let overridden = build_state(&conn, "a", false, false, &runtime)?;
+        let building = overridden
+            .buildings
+            .iter()
+            .find(|building| building.repository_id == 2)
+            .expect("building");
+        assert_eq!(building.kind, "arcade");
+        assert!(building.kind_manual);
+        assert_eq!(building.level, level);
         Ok(())
     }
 }

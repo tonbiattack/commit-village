@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import type {
   Account,
+  BuildingKind,
   DailyBonus,
   PublicSettings,
   RepoOption,
@@ -36,6 +37,8 @@ export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoratio
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
 export const setBalancePreset = (preset: string) =>
   invoke<VillageState>('set_balance_preset', { preset });
+export const setBuildingKind = (repositoryId: number, kind: BuildingKind | null) =>
+  invoke<VillageState>('set_building_kind', { repositoryId, kind });
 export const publicSettings = () => invoke<PublicSettings>('public_settings');
 export const activeAccount = () => invoke<Account | null>('active_account_view');
 export const showWindow = () => invoke<void>('show_window');
@@ -67,6 +70,7 @@ export const api = {
   checkTokenPermissions,
   claimDailyBonus,
   setBalancePreset,
+  setBuildingKind,
   clearToken,
   switchAccount,
   deleteLocalData,

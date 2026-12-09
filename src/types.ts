@@ -4,6 +4,8 @@ export interface Account {
   avatarUrl: string | null;
 }
 
+export type BuildingKind = "home" | "workshop" | "shop" | "arcade";
+
 export interface Building {
   repositoryId: number;
   owner: string;
@@ -18,6 +20,8 @@ export interface Building {
   private: boolean;
   nextLevelAt: number;
   toNextLevel: number;
+  kind: BuildingKind;
+  kindManual: boolean;
 }
 
 export interface Wallet {

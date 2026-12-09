@@ -931,3 +931,32 @@ label.toggle input:checked::after {
 }
 .landmark.built { color: var(--ink); border-color: rgba(255, 207, 131, 0.35); background: rgba(255, 207, 131, 0.08); }
 .landmark.built .landmark-name { color: var(--gold); }
+
+.kind-list {
+  display: grid;
+  gap: 8px;
+}
+
+.kind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kind-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kind-select {
+  background: rgba(20, 24, 34, 0.9);
+  color: var(--ink);
+  border: 1px solid #3b4256;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}

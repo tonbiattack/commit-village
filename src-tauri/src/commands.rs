@@ -12,6 +12,7 @@ use crate::demo;
 use crate::error::{AppError, AppResult};
 use crate::game;
 use crate::github::{GitHubApi, GitHubHttp, RateLimit};
+use crate::kinds;
 use crate::panel;
 use crate::secrets;
 use crate::settings::Settings;
@@ -651,6 +652,52 @@ fn apply_balance_preset(conn: &Connection, preset: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Manual override of a building's look. `kind = None` restores the guess.
+#[tauri::command]
+pub fn set_building_kind(
+    app: AppHandle,
+    repository_id: i64,
+    kind: Option<String>,
+) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    {
+        let conn = lock(&state.db);
+        let demo_mode = is_demo(&conn)?;
+        drop(conn);
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            apply_building_kind(conn, repository_id, kind.as_deref())?;
+        } else {
+            let conn = lock(&state.db);
+            apply_building_kind(&conn, repository_id, kind.as_deref())?;
+        }
+    }
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+fn apply_building_kind(conn: &Connection, repository_id: i64, kind: Option<&str>) -> AppResult<()> {
+    match kind {
+        None => {
+            conn.execute(
+                "DELETE FROM building_kinds WHERE repository_id = ?1",
+                params![repository_id],
+            )?;
+        }
+        Some(kind) if kinds::valid(kind) => {
+            conn.execute(
+                "INSERT INTO building_kinds (repository_id, kind) VALUES (?1, ?2)
+                 ON CONFLICT(repository_id) DO UPDATE SET kind = excluded.kind",
+                params![repository_id, kind],
+            )?;
+        }
+        Some(_) => return Err(AppError::msg("不明な建物タイプです")),
+    }
+    Ok(())
+}
+
 /// Claims today's welcome-back bonus. Safe to call on every launch: a second
 /// call on the same local day returns `alreadyClaimed` and pays nothing.
 #[tauri::command]
@@ -864,4 +911,40 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
     }
     let _ = run_sync(app);
     Ok(())
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+    use crate::db;
+
+    #[test]
+    fn manual_override_can_be_set_and_cleared() {
+        let conn = db::open_memory().expect("memory db");
+        apply_building_kind(&conn, 7, Some("workshop")).expect("set");
+        let kind: String = conn
+            .query_row(
+                "SELECT kind FROM building_kinds WHERE repository_id = 7",
+                [],
+                |row| row.get(0),
+            )
+            .expect("row");
+        assert_eq!(kind, "workshop");
+
+        apply_building_kind(&conn, 7, None).expect("clear");
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM building_kinds WHERE repository_id = 7",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn unknown_kind_is_rejected() {
+        let conn = db::open_memory().expect("memory db");
+        assert!(apply_building_kind(&conn, 7, Some("castle")).is_err());
+    }
 }
