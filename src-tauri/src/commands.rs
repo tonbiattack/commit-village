@@ -552,6 +552,10 @@ pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> 
                     let height = text.parse::<f64>().unwrap_or(panel::DEFAULT_STRIP_HEIGHT);
                     panel::place_bottom(&main_window(&app)?, height)?;
                 }
+                if key == "balance_preset" {
+                    let conn = lock(&state.db);
+                    game::recalculate_levels(&conn)?;
+                }
             }
         }
     }
@@ -611,6 +615,40 @@ pub fn buy_decoration(app: AppHandle, id: String) -> AppResult<VillageState> {
     }
     notify(&app);
     collect_state_inner(&state)
+}
+
+/// Switches the growth curve between the standard pacing and the "heavy"
+/// preset for people whose agents commit all day. Levels are recomputed from
+/// stored commits; gold, decorations and history are left untouched.
+#[tauri::command]
+pub fn set_balance_preset(app: AppHandle, preset: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    {
+        let conn = lock(&state.db);
+        let demo_mode = is_demo(&conn)?;
+        drop(conn);
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            apply_balance_preset(conn, &preset)?;
+        } else {
+            let conn = lock(&state.db);
+            apply_balance_preset(&conn, &preset)?;
+        }
+    }
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+fn apply_balance_preset(conn: &Connection, preset: &str) -> AppResult<()> {
+    if !Settings::apply(conn, "balance_preset", preset)? {
+        return Err(AppError::msg(
+            "不明なバランスです（standard / heavy のいずれか）",
+        ));
+    }
+    game::recalculate_levels(conn)?;
+    Ok(())
 }
 
 /// Claims today's welcome-back bonus. Safe to call on every launch: a second

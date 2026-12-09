@@ -15,6 +15,40 @@ pub const GOLD_PER_LEVEL_HOUR: f64 = 1.0;
 /// requirement grows by roughly 1.5x each level, without a hard cap.
 pub const LEVEL_THRESHOLDS: [i64; 6] = [1, 10, 30, 100, 300, 1000];
 
+/// Presets offered in the settings panel. Values are wider than the strings
+/// are long on purpose: they are stored in `settings.balance_preset`.
+pub const BALANCE_PRESET_STANDARD: &str = "standard";
+pub const BALANCE_PRESET_HEAVY: &str = "heavy";
+
+/// Growth multiplier applied to level thresholds.
+///
+/// `standard` is the original curve. `heavy` exists for people whose agents
+/// commit all day: it keeps the village from maxing out during a single
+/// afternoon, without changing gold, decorations or stored history.
+pub fn growth_scale_for(preset: &str) -> f64 {
+    match preset {
+        BALANCE_PRESET_HEAVY => 4.0,
+        _ => 1.0,
+    }
+}
+
+pub fn growth_scale(settings: &Settings) -> f64 {
+    let preset = settings.raw("balance_preset");
+    growth_scale_for(if preset.is_empty() {
+        BALANCE_PRESET_STANDARD
+    } else {
+        preset
+    })
+}
+
+fn sanitized_scale(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Rewards {
     pub commit: i64,
@@ -35,33 +69,37 @@ impl Rewards {
 }
 
 /// Threshold of the *next* level. `level` is the current level (0 = empty).
-pub fn next_threshold(level: i64) -> i64 {
-    if level <= 0 {
-        return LEVEL_THRESHOLDS[0];
-    }
-    if level < LEVEL_THRESHOLDS.len() as i64 {
-        return LEVEL_THRESHOLDS[level as usize];
-    }
-    let base = LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.len() - 1] as f64;
-    let grown = base * 1.5f64.powi((level - (LEVEL_THRESHOLDS.len() as i64 - 1)) as i32);
-    if grown >= i64::MAX as f64 {
-        i64::MAX
+pub fn next_threshold(level: i64, scale: f64) -> i64 {
+    let scale = sanitized_scale(scale);
+    let base_threshold = if level <= 0 {
+        LEVEL_THRESHOLDS[0]
+    } else if level < LEVEL_THRESHOLDS.len() as i64 {
+        LEVEL_THRESHOLDS[level as usize]
     } else {
+        let base = LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.len() - 1] as f64;
+        let grown = base * 1.5f64.powi((level - (LEVEL_THRESHOLDS.len() as i64 - 1)) as i32);
+        if grown >= i64::MAX as f64 {
+            return i64::MAX;
+        }
         grown.ceil() as i64
-    }
+    };
+    ((base_threshold as f64) * scale)
+        .ceil()
+        .min(i64::MAX as f64) as i64
 }
 
-/// Level for a cumulative rewarded-commit count. Level 0 means "no commits
-/// yet"; level 1 starts at the first commit.
-pub fn level_for(rewarded_commits: i64) -> i64 {
+/// Level for a cumulative rewarded-commit count under the given threshold
+/// scale. Level 0 means "no commits yet"; level 1 starts at the first commit.
+pub fn level_for(rewarded_commits: i64, scale: f64) -> i64 {
     if rewarded_commits <= 0 {
         return 0;
     }
+    let scale = sanitized_scale(scale);
     let mut level = 0i64;
-    let mut threshold = LEVEL_THRESHOLDS[0];
+    let mut threshold = next_threshold(0, scale);
     while rewarded_commits >= threshold && level < 500 {
         level += 1;
-        threshold = next_threshold(level);
+        threshold = next_threshold(level, scale);
     }
     level
 }
@@ -136,17 +174,37 @@ pub fn ensure_building(
 }
 
 pub fn recompute_level(conn: &Connection, repository_id: i64) -> AppResult<i64> {
+    let scale = growth_scale(&Settings::load(conn)?);
     let rewarded: i64 = conn.query_row(
         "SELECT rewarded_commits FROM buildings WHERE repository_id = ?1",
         params![repository_id],
         |row| row.get(0),
     )?;
-    let level = level_for(rewarded);
+    let level = level_for(rewarded, scale);
     conn.execute(
         "UPDATE buildings SET level = ?1 WHERE repository_id = ?2",
         params![level, repository_id],
     )?;
     Ok(level)
+}
+
+/// Recomputes every building's level from its stored commit count. Used when
+/// the balance preset changes; gold, decorations and history are untouched.
+pub fn recalculate_levels(conn: &Connection) -> AppResult<usize> {
+    let scale = growth_scale(&Settings::load(conn)?);
+    let rows = {
+        let mut stmt = conn.prepare("SELECT repository_id, rewarded_commits FROM buildings")?;
+        let mapped =
+            stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+        mapped.collect::<Result<Vec<_>, _>>()?
+    };
+    for (repository_id, rewarded) in &rows {
+        conn.execute(
+            "UPDATE buildings SET level = ?1 WHERE repository_id = ?2",
+            params![level_for(*rewarded, scale), repository_id],
+        )?;
+    }
+    Ok(rows.len())
 }
 
 /// Records an activity event and awards gold exactly once.
@@ -324,28 +382,60 @@ mod tests {
 
     #[test]
     fn levels_follow_the_spec_thresholds() {
-        assert_eq!(level_for(0), 0);
-        assert_eq!(level_for(1), 1);
-        assert_eq!(level_for(9), 1);
-        assert_eq!(level_for(10), 2);
-        assert_eq!(level_for(29), 2);
-        assert_eq!(level_for(30), 3);
-        assert_eq!(level_for(100), 4);
-        assert_eq!(level_for(300), 5);
-        assert_eq!(level_for(1000), 6);
-        assert_eq!(level_for(1500), 7);
-        assert_eq!(level_for(2250), 8);
+        assert_eq!(level_for(0, 1.0), 0);
+        assert_eq!(level_for(1, 1.0), 1);
+        assert_eq!(level_for(9, 1.0), 1);
+        assert_eq!(level_for(10, 1.0), 2);
+        assert_eq!(level_for(29, 1.0), 2);
+        assert_eq!(level_for(30, 1.0), 3);
+        assert_eq!(level_for(100, 1.0), 4);
+        assert_eq!(level_for(300, 1.0), 5);
+        assert_eq!(level_for(1000, 1.0), 6);
+        assert_eq!(level_for(1500, 1.0), 7);
+        assert_eq!(level_for(2250, 1.0), 8);
     }
 
     #[test]
     fn level_thresholds_never_shrink_and_do_not_overflow() {
         let mut prev = 0;
         for level in 0..80 {
-            let t = next_threshold(level);
+            let t = next_threshold(level, 1.0);
             assert!(t > prev, "threshold at level {level} must grow");
             prev = t;
         }
-        assert_eq!(next_threshold(500), i64::MAX);
+        assert_eq!(next_threshold(500, 1.0), i64::MAX);
+    }
+
+    #[test]
+    fn heavy_preset_slows_growth_without_touching_history() {
+        assert_eq!(next_threshold(0, 4.0), 4);
+        assert_eq!(next_threshold(1, 4.0), 40);
+        assert_eq!(level_for(1000, 1.0), 6);
+        assert_eq!(level_for(1000, 4.0), 4);
+        // A nonsensical scale falls back to the standard curve instead of
+        // zeroing every threshold.
+        assert_eq!(level_for(1000, 0.0), 6);
+
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        seed_repo(&conn, "octocat", 1).unwrap();
+        conn.execute(
+            "UPDATE buildings SET level = 4, rewarded_commits = 100 WHERE repository_id = 1",
+            [],
+        )
+        .unwrap();
+        db::set_setting(&conn, "balance_preset", "heavy").unwrap();
+
+        assert_eq!(recalculate_levels(&conn).unwrap(), 1);
+        let (level, rewarded): (i64, i64) = conn
+            .query_row(
+                "SELECT level, rewarded_commits FROM buildings WHERE repository_id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(level, 2);
+        assert_eq!(rewarded, 100);
     }
 
     #[test]

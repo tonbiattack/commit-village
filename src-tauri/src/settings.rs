@@ -50,6 +50,7 @@ impl Settings {
         "window_height",
         "window_x",
         "window_y",
+        "balance_preset",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not
@@ -64,6 +65,10 @@ impl Settings {
             "max_repos_per_run" => clamp_int(value, 1, 200)?.to_string(),
             "max_pr_commits" => clamp_int(value, 0, 50)?.to_string(),
             "window_height" => clamp_int(value, 160, 760)?.to_string(),
+            "balance_preset" => match value {
+                "standard" | "heavy" => value.to_string(),
+                _ => return Ok(false),
+            },
             "window_x" | "window_y" => match value.parse::<i32>() {
                 Ok(v) => v.to_string(),
                 Err(_) => String::new(),

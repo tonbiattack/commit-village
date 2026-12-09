@@ -376,6 +376,27 @@ body {
   border-radius: 9px;
 }
 
+.preset-row {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+
+.button.preset {
+  flex: 1;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--line);
+  color: var(--ink-dim);
+}
+
+.button.preset.active {
+  background: linear-gradient(160deg, rgba(255, 186, 92, 0.95), rgba(222, 118, 54, 0.95));
+  border-color: rgba(255, 220, 170, 0.55);
+  color: #2a1607;
+  font-weight: 650;
+}
+
 /* ---------- tooltip / toast ---------- */
 
 .hover-tip {

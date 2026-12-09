@@ -437,6 +437,45 @@ export class Panel {
     );
     sections.push(displayCard);
 
+    // Balance --------------------------------------------------------------
+    const balanceCard = h("section", { class: "card" }, h("h3", {}, "ゲームバランス"));
+    const presetRow = h("div", { class: "preset-row" });
+    const presets: { id: string; label: string; description: string }[] = [
+      { id: "standard", label: "標準", description: "ふつうの速さで村が育ちます。" },
+      {
+        id: "heavy",
+        label: "大量AI活動",
+        description: "1日に何百コミットもする人向け。レベルが上がりにくくなります。",
+      },
+    ];
+    for (const preset of presets) {
+      const active = state.settings.balancePreset === preset.id;
+      const node = button(
+        preset.label,
+        async () => {
+          await this.run(async () => {
+            const next = await api.setBalancePreset(preset.id);
+            this.state = next;
+            this.hooks.toast(`バランスを「${preset.label}」にしました`);
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        },
+        active ? "preset active" : "preset",
+      );
+      if (active) node.title = preset.description;
+      presetRow.append(node);
+    }
+    balanceCard.append(
+      presetRow,
+      h(
+        "p",
+        { class: "field-hint" },
+        "切り替えてもゴールド・装飾・コミット履歴は消えません。保存済みのコミット数からレベルだけ再計算します。",
+      ),
+    );
+    sections.push(balanceCard);
+
     // Decorations ----------------------------------------------------------
     if (state.catalog.length > 0) {
       const decorations = h("div", { class: "deco-grid" });
