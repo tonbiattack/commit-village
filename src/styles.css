@@ -921,3 +921,4 @@ label.toggle input:checked::after {
 .repo-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .level-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 207, 131, 0.18); color: #ffd9a3; }
 .repo-row .progress { width: 92px; margin: 0; }
+
