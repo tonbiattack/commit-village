@@ -228,6 +228,110 @@ pub const DECORATIONS: &[DecorationDef] = &[
     },
 ];
 
+pub struct FacilityDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub base_cost: i64,
+}
+
+pub const FACILITY_MAX_LEVEL: i64 = 5;
+/// Each facility level adds 3% production, stacking additively.
+pub const FACILITY_BONUS_PER_LEVEL: f64 = 0.03;
+
+pub const FACILITIES: &[FacilityDef] = &[
+    FacilityDef {
+        id: "library",
+        name: "図書館",
+        description: "村の知識が生産を後押しします。",
+        base_cost: 400,
+    },
+    FacilityDef {
+        id: "workshop",
+        name: "工房",
+        description: "道具と修理で作業がはかどります。",
+        base_cost: 600,
+    },
+    FacilityDef {
+        id: "market",
+        name: "市場",
+        description: "人と物が集まり、村が潤います。",
+        base_cost: 900,
+    },
+];
+
+pub fn facility(id: &str) -> Option<&'static FacilityDef> {
+    FACILITIES.iter().find(|def| def.id == id)
+}
+
+/// Cost of the next level (0-based). Doubles per level and saturates instead
+/// of overflowing, so a corrupted save cannot wrap the price to a negative.
+pub fn facility_cost(def: &FacilityDef, level: i64) -> i64 {
+    if !(0..FACILITY_MAX_LEVEL).contains(&level) {
+        return i64::MAX;
+    }
+    let factor = 1i64.checked_shl(level as u32).unwrap_or(i64::MAX);
+    def.base_cost.saturating_mul(factor)
+}
+
+pub fn facility_bonus(levels: i64) -> f64 {
+    1.0 + levels.max(0) as f64 * FACILITY_BONUS_PER_LEVEL
+}
+
+pub fn facility_level(conn: &Connection, account_id: &str, id: &str) -> AppResult<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT level FROM facility_upgrades WHERE account_id = ?1 AND facility_id = ?2",
+            params![account_id, id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+pub fn facility_levels(conn: &Connection, account_id: &str) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(level), 0) FROM facility_upgrades WHERE account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Spends gold to raise one facility by one level. Returns the new level.
+pub fn upgrade_facility(conn: &Connection, account_id: &str, id: &str, now: i64) -> AppResult<i64> {
+    let def = facility(id).ok_or_else(|| AppError::msg("その施設は存在しません"))?;
+    let level = facility_level(conn, account_id, id)?;
+    if level >= FACILITY_MAX_LEVEL {
+        return Err(AppError::msg("この施設は最大まで強化済みです"));
+    }
+    let cost = facility_cost(def, level);
+    let gold: i64 = conn.query_row(
+        "SELECT gold FROM wallet WHERE account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    if gold < cost {
+        return Err(AppError::msg(format!(
+            "ゴールドが足りません（必要 {}G / 所持 {}G）",
+            cost, gold
+        )));
+    }
+    let next = level + 1;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE wallet SET gold = gold - ?1 WHERE account_id = ?2",
+        params![cost, account_id],
+    )?;
+    tx.execute(
+        "INSERT INTO facility_upgrades (account_id, facility_id, level) VALUES (?1, ?2, ?3)
+         ON CONFLICT(account_id, facility_id) DO UPDATE SET level = excluded.level",
+        params![account_id, id, next],
+    )?;
+    tx.commit()?;
+    let _ = now;
+    Ok(next)
+}
+
 pub fn decoration(id: &str) -> Option<&'static DecorationDef> {
     DECORATIONS.iter().find(|d| d.id == id)
 }
@@ -368,7 +472,8 @@ pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
     Ok(total_levels as f64
         * GOLD_PER_LEVEL_HOUR
         * crate::achievements::decoration_multiplier(owned)
-        * renown_multiplier(settings.i64("renown")))
+        * renown_multiplier(settings.i64("renown"))
+        * facility_bonus(facility_levels(conn, account_id)?))
 }
 
 /// Applies offline/online production up to now.
@@ -756,6 +861,54 @@ mod tests {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    #[test]
+    fn facility_upgrades_cost_double_and_stop_at_max() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "alice", None, None).unwrap();
+        conn.execute("UPDATE wallet SET gold = 100000", []).unwrap();
+        let library = facility("library").unwrap();
+        assert_eq!(facility_cost(library, 0), 400);
+        assert_eq!(facility_cost(library, 1), 800);
+        assert_eq!(facility_cost(library, 4), 6400);
+        assert_eq!(facility_cost(library, 5), i64::MAX);
+
+        assert_eq!(upgrade_facility(&conn, "alice", "library", 1).unwrap(), 1);
+        let gold: i64 = conn
+            .query_row("SELECT gold FROM wallet", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(gold, 99_600);
+        for expected in 2..=FACILITY_MAX_LEVEL {
+            assert_eq!(
+                upgrade_facility(&conn, "alice", "library", 1).unwrap(),
+                expected
+            );
+        }
+        assert!(upgrade_facility(&conn, "alice", "library", 1).is_err());
+    }
+
+    #[test]
+    fn facility_upgrade_rejects_insufficient_gold_and_unknown_ids() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "alice", None, None).unwrap();
+        assert!(upgrade_facility(&conn, "alice", "library", 1).is_err());
+        assert!(upgrade_facility(&conn, "alice", "nope", 1).is_err());
+        assert!(facility_bonus(0) == 1.0);
+        assert!((facility_bonus(2) - 1.06).abs() < 1e-9);
+    }
+
+    #[test]
+    fn facility_bonus_is_reflected_in_the_rate() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "alice", None, None).unwrap();
+        seed_repo(&conn, "alice", 1).unwrap();
+        conn.execute("UPDATE wallet SET gold = 10000", []).unwrap();
+        conn.execute("UPDATE buildings SET level = 10", []).unwrap();
+        let before = current_rate(&conn, "alice").unwrap();
+        upgrade_facility(&conn, "alice", "library", 1).unwrap();
+        let after = current_rate(&conn, "alice").unwrap();
+        assert!((after - before * 1.03).abs() < 1e-9);
     }
 
     #[test]

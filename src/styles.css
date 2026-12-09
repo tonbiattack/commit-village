@@ -1205,3 +1205,23 @@ label.toggle input:checked::after {
   color: var(--text-dim);
   font-size: 12px;
 }
+
+.facility-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.facility-text p {
+  margin: 2px 0 0;
+}
+
+.facility-level,
+.facility-effect {
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}

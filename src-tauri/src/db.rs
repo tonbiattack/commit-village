@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::AppResult;
 
 /// Current schema version. Bump when `SCHEMA_V1` changes.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -165,6 +165,17 @@ CREATE TABLE IF NOT EXISTS placements (
 );
 "#;
 
+/// v8 stores per-facility upgrade levels. A missing row means level 0, so the
+/// upgrade is a strict gold sink layered on top of decorations.
+pub const SCHEMA_V8: &str = r#"
+CREATE TABLE IF NOT EXISTS facility_upgrades (
+    account_id      TEXT NOT NULL,
+    facility_id     TEXT NOT NULL,
+    level           INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, facility_id)
+);
+"#;
+
 pub const SCHEMA_V5: &str = r#"
 CREATE TABLE IF NOT EXISTS snapshots (
     account_id          TEXT NOT NULL,
@@ -246,6 +257,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 7 {
         conn.execute_batch(SCHEMA_V7)?;
+    }
+    if version < 8 {
+        conn.execute_batch(SCHEMA_V8)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

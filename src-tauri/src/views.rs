@@ -172,6 +172,20 @@ pub struct PrestigeView {
     pub required_commits: i64,
 }
 
+/// A production facility that can be upgraded with gold.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FacilityView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub level: i64,
+    pub max_level: i64,
+    pub next_cost: Option<i64>,
+    pub effect_percent: i64,
+    pub next_effect_percent: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageState {
@@ -199,6 +213,7 @@ pub struct VillageState {
     /// the village then behaves exactly as before.
     pub agents: Vec<AgentView>,
     pub prestige: PrestigeView,
+    pub facilities: Vec<FacilityView>,
     pub generated_at: i64,
 }
 
@@ -607,6 +622,7 @@ pub fn build_state(
         new_repositories,
         agents,
         prestige: prestige_view(conn, account_id)?,
+        facilities: facilities(conn, account_id)?,
         generated_at: now,
     })
 }
@@ -635,6 +651,29 @@ pub fn new_repositories(conn: &Connection, account_id: &str) -> AppResult<Vec<Ne
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);
+    }
+    Ok(out)
+}
+
+pub fn facilities(conn: &Connection, account_id: &str) -> AppResult<Vec<FacilityView>> {
+    let mut out = Vec::new();
+    for def in game::FACILITIES {
+        let level = game::facility_level(conn, account_id, def.id)?;
+        let maxed = level >= game::FACILITY_MAX_LEVEL;
+        out.push(FacilityView {
+            id: def.id.to_string(),
+            name: def.name.to_string(),
+            description: def.description.to_string(),
+            level,
+            max_level: game::FACILITY_MAX_LEVEL,
+            next_cost: if maxed {
+                None
+            } else {
+                Some(game::facility_cost(def, level))
+            },
+            effect_percent: level * 3,
+            next_effect_percent: if maxed { None } else { Some((level + 1) * 3) },
+        });
     }
     Ok(out)
 }
@@ -702,6 +741,7 @@ pub fn empty_state(
             total_commits: 0,
             required_commits: game::PRESTIGE_MIN_COMMITS,
         },
+        facilities: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

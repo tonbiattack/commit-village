@@ -169,6 +169,17 @@ export interface Agent {
   repositoryId: number | null;
 }
 
+export interface Facility {
+  id: string;
+  name: string;
+  description: string;
+  level: number;
+  maxLevel: number;
+  nextCost: number | null;
+  effectPercent: number;
+  nextEffectPercent: number | null;
+}
+
 export interface Prestige {
   count: number;
   renown: number;
@@ -194,6 +205,7 @@ export interface VillageState {
   achievements: Achievement[];
   agents: Agent[];
   prestige: Prestige;
+  facilities: Facility[];
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];

@@ -88,6 +88,7 @@ pub fn run() {
             commands::update_agent,
             commands::remove_agent,
             commands::prestige,
+            commands::upgrade_facility,
             commands::growth_history,
             commands::save_village_image,
             commands::claim_daily_bonus,

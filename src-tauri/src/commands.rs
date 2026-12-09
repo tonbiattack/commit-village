@@ -598,6 +598,17 @@ pub fn update_agent(app: AppHandle, id: i64, status: String) -> AppResult<Villag
 
 /// Optional prestige reset: keeps the whole recorded history, resets gold and
 /// decorations, and turns the run into permanent renown.
+/// Spends gold to raise one production facility by a level.
+#[tauri::command]
+pub fn upgrade_facility(app: AppHandle, id: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        game::upgrade_facility(conn, account, &id, crate::now_ts()).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 #[tauri::command]
 pub fn prestige(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
