@@ -2,6 +2,7 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Text } from 'pixi.js';
 
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
+import { seasonOf, seasonalTint, type SeasonalTint } from './season';
 import type { ActivityEvent, Building, VillageState } from './types';
 
 interface Villager {
@@ -32,6 +33,7 @@ interface Spark {
   life: number;
   maxLife: number;
   spin: number;
+  gravity?: number;
 }
 
 interface Actor {
@@ -107,6 +109,8 @@ export class VillageRenderer {
   private sky = new Graphics();
   private fxLayer = new Container();
   private sparks: Spark[] = [];
+  private tint: SeasonalTint = seasonalTint(seasonOf(new Date().getMonth() + 1));
+  private snowTimer = 0;
   private actors: Actor[] = [];
   private sceneWidth = 0;
   private sceneHeight = 0;
@@ -311,6 +315,22 @@ export class VillageRenderer {
     this.spawnBurst(house, [0xffffff, 0xffd66b, 0xbff0d9], 18);
   }
 
+  private spawnSnowflake(): void {
+    const node = new Graphics().circle(0, 0, 0.9 + Math.random() * 0.9).fill(0xffffff, 0.75);
+    node.x = Math.random() * this.sceneWidth;
+    node.y = -4;
+    this.fxLayer.addChild(node);
+    this.sparks.push({
+      node,
+      vx: (Math.random() - 0.5) * 8,
+      vy: 12 + Math.random() * 14,
+      life: 0,
+      maxLife: 8 + Math.random() * 4,
+      spin: 0,
+      gravity: 0,
+    });
+  }
+
   private spawnDust(x: number, y: number): void {
     for (let i = 0; i < 4; i += 1) {
       const node = new Graphics().circle(0, 0, 1.2 + Math.random()).fill(0xd8c8a8);
@@ -383,6 +403,7 @@ export class VillageRenderer {
     const width = this.sceneWidth;
     const height = this.sceneHeight;
     if (width === 0 || height === 0) return;
+    this.tint = seasonalTint(seasonOf(new Date().getMonth() + 1));
     this.drawSky(width, height);
     this.drawGround(width, height);
     this.drawDecorations(width, height);
@@ -427,9 +448,11 @@ export class VillageRenderer {
     const ground = this.groundLayer;
     this.clearLayer(ground);
     const g = new Graphics();
-    g.rect(0, horizon, width, height - horizon).fill(palette.ground);
-    g.rect(0, horizon, width, 6).fill(lerpColor(palette.ground, 0xffffff, 0.12));
-    g.rect(0, height - 46, width, 46).fill(palette.groundDark, 0.55);
+    const grass = this.tint.grass == null ? palette.ground : lerpColor(palette.ground, this.tint.grass, 0.6);
+    const grassDark = this.tint.grass == null ? palette.groundDark : lerpColor(palette.groundDark, this.tint.grass, 0.4);
+    g.rect(0, horizon, width, height - horizon).fill(grass);
+    g.rect(0, horizon, width, 6).fill(lerpColor(grass, 0xffffff, 0.12));
+    g.rect(0, height - 46, width, 46).fill(grassDark, 0.55);
     g.rect(0, horizon + 44, width, 16).fill(0xd9c9a3, 0.22);
     ground.addChild(g);
   }
@@ -441,10 +464,11 @@ export class VillageRenderer {
     const layer = this.decoLayer;
     const g = new Graphics();
     const tree = (x: number, y: number, scale: number) => {
+      const foliage = this.tint.foliage ?? 0x2f5a34;
       g.rect(x - 3 * scale, y - 26 * scale, 6 * scale, 26 * scale).fill(0x4a3625);
-      g.circle(x, y - 34 * scale, 15 * scale).fill(0x2f5a34);
-      g.circle(x - 10 * scale, y - 27 * scale, 11 * scale).fill(0x376b3d);
-      g.circle(x + 10 * scale, y - 27 * scale, 11 * scale).fill(0x28502c);
+      g.circle(x, y - 34 * scale, 15 * scale).fill(foliage);
+      g.circle(x - 10 * scale, y - 27 * scale, 11 * scale).fill(lerpColor(foliage, 0xffffff, 0.12));
+      g.circle(x + 10 * scale, y - 27 * scale, 11 * scale).fill(lerpColor(foliage, 0x000000, 0.15));
     };
     const lamp = (x: number, y: number, scale: number) => {
       g.rect(x - 2 * scale, y - 40 * scale, 4 * scale, 40 * scale).fill(0x33322c);
@@ -685,6 +709,13 @@ export class VillageRenderer {
   private tick(deltaMs: number): void {
     if (!this.state) return;
     this.elapsed += deltaMs / 1000;
+    if (this.tint.snow && this.animations) {
+      this.snowTimer += deltaMs / 1000;
+      if (this.snowTimer > 0.3) {
+        this.snowTimer = 0;
+        this.spawnSnowflake();
+      }
+    }
     if (this.animations) {
       for (const villager of this.villagers) {
         const x = villager.homeX + Math.sin(this.elapsed * villager.speed + villager.phase) * villager.range;
@@ -701,7 +732,7 @@ export class VillageRenderer {
           this.sparks.splice(index, 1);
           continue;
         }
-        spark.vy += 380 * (deltaMs / 1000);
+        spark.vy += (spark.gravity ?? 380) * (deltaMs / 1000);
         spark.node.x += spark.vx * (deltaMs / 1000);
         spark.node.y += spark.vy * (deltaMs / 1000);
         spark.node.rotation += spark.spin * (deltaMs / 1000);
@@ -782,6 +813,10 @@ export class VillageRenderer {
     this.stageRoot.x = -this.scrollX;
   }
 }
+
+
+
+
 
 
 
