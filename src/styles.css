@@ -1075,3 +1075,82 @@ label.toggle input:checked::after {
 .timelapse-label.hidden {
   display: none;
 }
+.agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.agent-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #6f7a8c;
+}
+
+.agent-dot.working {
+  background: #7bd6ff;
+  box-shadow: 0 0 6px rgba(123, 214, 255, 0.6);
+}
+
+.agent-dot.idle {
+  background: #cfd6e0;
+}
+
+.agent-dot.resting {
+  background: #b9a7d6;
+}
+
+.agent-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.agent-repo {
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.agent-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.agent-form input[type="text"] {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.agent-status,
+.agent-repo-select {
+  background: rgba(20, 24, 34, 0.9);
+  color: var(--ink);
+  border: 1px solid #3b4256;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.agent-repo-select {
+  max-width: 150px;
+}

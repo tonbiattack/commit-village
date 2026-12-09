@@ -1,5 +1,6 @@
 import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
+import { AGENT_STATUSES, agentStatusLabel } from "./agents";
 import { KIND_OPTIONS, kindLabel } from "./kinds";
 import { LANDMARKS } from "./landmarks";
 import { sparkline } from "./history";
@@ -592,6 +593,96 @@ export class Panel {
       ),
     );
     sections.push(balanceCard);
+
+    // Agents ---------------------------------------------------------------
+    const agentsCard = h("section", { class: "card" }, h("h3", {}, "AIエージェント"));
+    agentsCard.append(
+      h(
+        "p",
+        { class: "muted" },
+        "村人として表示するエージェントを登録できます。名前と状態は手入力で、外部への送信はありません。登録がなければ、これまでどおり通常の村人だけが動きます。",
+      ),
+    );
+    const agentList = h("div", { class: "agent-list" });
+    if (state.agents.length === 0) {
+      agentList.append(h("p", { class: "field-hint" }, "まだ登録されていません。"));
+    }
+    for (const agent of state.agents) {
+      const statusSelect = h("select", { class: "agent-status", "aria-label": `${agent.name} の状態` });
+      for (const status of AGENT_STATUSES) {
+        const option = h("option", { value: status }, agentStatusLabel(status));
+        if (agent.status === status) option.selected = true;
+        statusSelect.append(option);
+      }
+      statusSelect.addEventListener("change", () => {
+        void this.run(async () => {
+          const next = await api.updateAgent(agent.id, statusSelect.value);
+          this.state = next;
+          await this.hooks.refresh();
+          await this.reload();
+        });
+      });
+      const repo = agent.repositoryId
+        ? state.buildings.find((b) => b.repositoryId === agent.repositoryId)?.name ?? "リポジトリ"
+        : "未割当";
+      const remove = button(
+        "削除",
+        () => {
+          void this.run(async () => {
+            const next = await api.removeAgent(agent.id);
+            this.state = next;
+            this.hooks.toast(`${agent.name} を削除しました`);
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        },
+        "linkish",
+      );
+      agentList.append(
+        h(
+          "div",
+          { class: "agent-row" },
+          h("span", { class: `agent-dot ${agent.status}` }),
+          h("span", { class: "agent-name" }, agent.name),
+          statusSelect,
+          h("span", { class: "agent-repo muted" }, repo),
+          remove,
+        ),
+      );
+    }
+    agentsCard.append(agentList);
+
+    const nameInput = h("input", {
+      type: "text",
+      placeholder: "例: Claude",
+      maxlength: "24",
+      "aria-label": "エージェントの名前",
+    });
+    const addStatus = h("select", { class: "agent-status", "aria-label": "エージェントの状態" });
+    for (const status of AGENT_STATUSES) {
+      addStatus.append(h("option", { value: status }, agentStatusLabel(status)));
+    }
+    const addRepo = h("select", { class: "agent-repo-select", "aria-label": "割り当てるリポジトリ" });
+    addRepo.append(h("option", { value: "" }, "未割当"));
+    for (const building of state.buildings) {
+      addRepo.append(h("option", { value: String(building.repositoryId) }, building.name));
+    }
+    const add = button(
+      "追加",
+      () => {
+        void this.run(async () => {
+          const repoId = addRepo.value ? Number(addRepo.value) : null;
+          const next = await api.addAgent(nameInput.value, addStatus.value, repoId);
+          this.state = next;
+          this.hooks.toast(`${nameInput.value.trim() || "エージェント"} を村人にしました`);
+          await this.hooks.refresh();
+          await this.reload();
+        });
+      },
+      "primary",
+    );
+    agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addRepo, add));
+    sections.push(agentsCard);
 
     // Decorations ----------------------------------------------------------
     if (state.catalog.length > 0) {

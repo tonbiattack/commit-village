@@ -152,6 +152,16 @@ export interface Snapshot {
   levels: SnapshotBuilding[];
 }
 
+export type AgentStatus = "working" | "idle" | "resting";
+
+/** A named villager the user registered. Never inferred from commit data. */
+export interface Agent {
+  id: number;
+  name: string;
+  status: AgentStatus;
+  repositoryId: number | null;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -165,6 +175,7 @@ export interface VillageState {
   decorations: string[];
   catalog: Decoration[];
   achievements: Achievement[];
+  agents: Agent[];
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];

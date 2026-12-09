@@ -234,6 +234,7 @@ pub fn seed(conn: &mut Connection, now: i64) -> AppResult<()> {
     }
     game::tick_production(conn, "demo", now)?;
     seed_history(conn, now)?;
+    seed_agents(conn, now)?;
     Ok(())
 }
 
@@ -391,6 +392,23 @@ fn seed_secondary_events(
         )?;
     }
     let _ = rng.below(1);
+    Ok(())
+}
+
+/// Two named agents so the demo shows the feature without any setup.
+fn seed_agents(conn: &Connection, now: i64) -> AppResult<()> {
+    let mut stmt =
+        conn.prepare("SELECT repository_id FROM buildings ORDER BY repository_id LIMIT 2")?;
+    let ids: Vec<i64> = stmt
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = ids.first().copied();
+    let second = ids.get(1).copied().or(first);
+    conn.execute(
+        "INSERT INTO villager_agents (account_id, name, status, repository_id, created_at)
+         VALUES ('demo', 'Claude', 'working', ?1, ?3), ('demo', 'Codex', 'resting', ?2, ?3)",
+        params![first, second, now],
+    )?;
     Ok(())
 }
 

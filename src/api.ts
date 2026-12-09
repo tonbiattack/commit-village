@@ -72,6 +72,14 @@ export async function openExternal(url: string): Promise<void> {
   await openUrl(url);
 }
 
+export const addAgent = (name: string, status: string, repositoryId: number | null) =>
+  invoke<VillageState>('add_agent', { name, status, repositoryId });
+
+export const updateAgent = (id: number, status: string) =>
+  invoke<VillageState>('update_agent', { id, status });
+
+export const removeAgent = (id: number) => invoke<VillageState>('remove_agent', { id });
+
 export const api = {
   getState,
   setupStatus,
@@ -82,6 +90,9 @@ export const api = {
   setBuildingKind,
   dismissNewRepositories,
   adoptNewRepositories,
+  addAgent,
+  updateAgent,
+  removeAgent,
   growthHistory,
   saveVillageImage,
   clearToken,
