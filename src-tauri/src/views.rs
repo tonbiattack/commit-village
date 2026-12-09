@@ -173,6 +173,9 @@ pub struct VillageState {
     /// Repositories discovered by sync that are not tracked yet and have not
     /// been dismissed. The strip shows a "+N" hint while this is non-empty.
     pub new_repositories: Vec<NewRepoView>,
+    /// Named villager agents the user registered. Empty means "no agents";
+    /// the village then behaves exactly as before.
+    pub agents: Vec<AgentView>,
     pub generated_at: i64,
 }
 
@@ -206,6 +209,33 @@ pub struct NewRepoView {
     pub private: bool,
     pub language: Option<String>,
     pub pushed_at: Option<i64>,
+}
+
+/// A villager agent as configured by the user. Commit data is never used to
+/// infer that work was done by an agent: the name and status are explicit input.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentView {
+    pub id: i64,
+    pub name: String,
+    pub status: String,
+    pub repository_id: Option<i64>,
+}
+
+pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, status, repository_id FROM villager_agents
+         WHERE account_id = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map(params![account_id], |row| {
+        Ok(AgentView {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            status: row.get(2)?,
+            repository_id: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// At most this many events are shipped to the frontend; the UI only plays a
@@ -477,6 +507,7 @@ pub fn build_state(
     let recent_events = recent_events(conn, account_id, now, mask_private)?;
 
     let new_repositories = new_repositories(conn, account_id)?;
+    let agents = agents(conn, account_id)?;
     Ok(VillageState {
         account,
         demo,
@@ -519,6 +550,7 @@ pub fn build_state(
         auth,
         recent_events,
         new_repositories,
+        agents,
         generated_at: now,
     })
 }
@@ -587,6 +619,7 @@ pub fn empty_state(
         auth: None,
         recent_events: Vec::new(),
         new_repositories: Vec::new(),
+        agents: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

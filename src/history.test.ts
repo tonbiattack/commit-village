@@ -62,6 +62,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     decorations: [],
     catalog: [],
     achievements: [],
+    agents: [],
     auth: null,
     recentEvents: [],
     newRepositories: [],

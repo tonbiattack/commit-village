@@ -5,7 +5,8 @@ import { dayPhase, languageKey, truncate, type DayPhase } from './format';
 import { seasonOf, seasonalTint, type SeasonalTint } from './season';
 import { stageFor } from './stage';
 import { unlockedLandmarks } from './landmarks';
-import type { ActivityEvent, Building, VillageState } from './types';
+import { agentStatusColor } from './agents';
+import type { ActivityEvent, Agent, Building, VillageState } from './types';
 
 interface Villager {
   node: Container;
@@ -14,6 +15,15 @@ interface Villager {
   phase: number;
   speed: number;
   range: number;
+}
+
+interface AgentSprite {
+  node: Container;
+  homeX: number;
+  baseY: number;
+  phase: number;
+  working: boolean;
+  resting: boolean;
 }
 
 interface HouseEntry {
@@ -119,6 +129,8 @@ export class VillageRenderer {
   private state: VillageState | null = null;
   private houses: HouseEntry[] = [];
   private villagers: Villager[] = [];
+  private agents: AgentSprite[] = [];
+  private agentsSignature = '';
   private scrollX = 0;
   private maxScroll = 0;
   private dragging = false;
@@ -420,6 +432,8 @@ export class VillageRenderer {
     this.clearLayer(this.villagerLayer);
     this.houses = [];
     this.villagers = [];
+    this.agents = [];
+    this.agentsSignature = '';
     this.tint = seasonalTint(seasonOf(new Date().getMonth() + 1));
     this.drawSky(width, height);
     this.drawGround(width, height);
@@ -641,6 +655,66 @@ export class VillageRenderer {
     });
     this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
     this.stageRoot.x = -this.scrollX;
+    this.drawAgents(width, height, baseY);
+  }
+
+  /** Named agents stand near their house (or spread out when unassigned). */
+  private drawAgents(width: number, _height: number, baseY: number): void {
+    if (!this.state) return;
+    const agents = this.state.agents;
+    const signature = JSON.stringify(agents.map((a) => [a.id, a.name, a.status, a.repositoryId]));
+    if (signature === this.agentsSignature) return;
+    this.agentsSignature = signature;
+    for (const sprite of this.agents) sprite.node.destroy({ children: true });
+    this.agents = [];
+    if (agents.length === 0) return;
+    agents.forEach((agent: Agent, index: number) => {
+      const house = agent.repositoryId
+        ? this.houses.find((entry) => entry.building.repositoryId === agent.repositoryId)
+        : undefined;
+      const homeX = house
+        ? house.x + (index % 2 === 0 ? -1 : 1) * Math.min(18, house.width * 0.28)
+        : ((index + 0.5) / agents.length) * Math.max(width - 120, 160) + 60;
+      const node = new Container();
+      const g = new Graphics();
+      const working = agent.status === 'working';
+      const resting = agent.status === 'resting';
+      const coat = [0x5b8def, 0x7ad6a6, 0xe0a24c, 0xc56bd8][index % 4];
+      g.circle(0, resting ? -7 : -10, 3.2).fill(0xe8c9a0);
+      g.roundRect(-3.2, resting ? -4 : -8, 6.4, 7.4, 1.6).fill(coat);
+      if (!resting) {
+        g.rect(-2.6, 0, 1.7, 2.6).fill(0x2d2a24);
+        g.rect(0.9, 0, 1.7, 2.6).fill(0x2d2a24);
+      }
+      if (working) {
+        g.rect(3.4, -6.5, 1.4, 4).fill(0x8a6a45);
+        g.rect(2.8, -8.6, 5.6, 2.2).fill(0x9aa3ad);
+      }
+      node.addChild(g);
+      const label = new Text({
+        text: agent.name,
+        style: {
+          fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+          fontSize: 9,
+          fill: agentStatusColor(agent.status),
+          stroke: { color: 0x14170f, width: 3 },
+        },
+      });
+      label.anchor.set(0.5, 1);
+      label.y = resting ? -11 : -14;
+      node.addChild(label);
+      node.x = homeX;
+      node.y = baseY - (resting ? 1 : 4);
+      this.villagerLayer.addChild(node);
+      this.agents.push({
+        node,
+        homeX,
+        baseY: baseY - (resting ? 1 : 4),
+        phase: index * 1.7,
+        working,
+        resting,
+      });
+    });
   }
 
   private drawHouse(building: Building, width: number, _baseY: number): Container {
@@ -795,6 +869,10 @@ export class VillageRenderer {
       }
     }
     if (this.animations) {
+      for (const agent of this.agents) {
+        const bob = agent.resting ? 0.25 : agent.working ? 0.8 : 0.4;
+        agent.node.y = agent.baseY + Math.sin(this.elapsed * (agent.working ? 6 : 2) + agent.phase) * bob;
+      }
       for (const villager of this.villagers) {
         const x = villager.homeX + Math.sin(this.elapsed * villager.speed + villager.phase) * villager.range;
         villager.node.x = x;

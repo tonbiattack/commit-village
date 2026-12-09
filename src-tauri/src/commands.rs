@@ -472,6 +472,140 @@ pub fn dismiss_new_repositories(app: AppHandle) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
+/// Village agents are explicit user input: a name plus a status. Nothing is
+/// sent anywhere, and commits are never classified as agent work.
+fn valid_agent_status(status: &str) -> bool {
+    matches!(status, "working" | "idle" | "resting")
+}
+
+fn clean_agent_name(name: &str) -> AppResult<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::msg("名前を入力してください"));
+    }
+    if trimmed.chars().count() > 24 {
+        return Err(AppError::msg("名前は24文字までにしてください"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_agent_repo(
+    conn: &Connection,
+    account_id: &str,
+    repository_id: Option<i64>,
+) -> AppResult<()> {
+    if let Some(id) = repository_id {
+        let found: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM repositories WHERE id = ?1 AND account_id = ?2",
+            params![id, account_id],
+            |row| row.get(0),
+        )?;
+        if found == 0 {
+            return Err(AppError::msg("そのリポジトリは村に登録されていません"));
+        }
+    }
+    Ok(())
+}
+
+fn apply_add_agent(
+    conn: &Connection,
+    account_id: &str,
+    name: &str,
+    status: &str,
+    repository_id: Option<i64>,
+) -> AppResult<()> {
+    if !valid_agent_status(status) {
+        return Err(AppError::msg("状態を選んでください"));
+    }
+    validate_agent_repo(conn, account_id, repository_id)?;
+    conn.execute(
+        "INSERT INTO villager_agents (account_id, name, status, repository_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![account_id, name, status, repository_id, crate::now_ts()],
+    )?;
+    Ok(())
+}
+
+fn apply_update_agent(conn: &Connection, account_id: &str, id: i64, status: &str) -> AppResult<()> {
+    if !valid_agent_status(status) {
+        return Err(AppError::msg("状態を選んでください"));
+    }
+    let changed = conn.execute(
+        "UPDATE villager_agents SET status = ?3 WHERE id = ?1 AND account_id = ?2",
+        params![id, account_id, status],
+    )?;
+    if changed == 0 {
+        return Err(AppError::msg("その村人は見つかりません"));
+    }
+    Ok(())
+}
+
+fn apply_remove_agent(conn: &Connection, account_id: &str, id: i64) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM villager_agents WHERE id = ?1 AND account_id = ?2",
+        params![id, account_id],
+    )?;
+    Ok(())
+}
+
+/// Runs a mutation on the active connection: the in-memory demo DB or the
+/// real save file, mirroring how the other village commands work.
+fn with_active_connection<T>(
+    state: &AppState,
+    run: impl FnOnce(&Connection, &str) -> AppResult<T>,
+) -> AppResult<T> {
+    let conn = lock(&state.db);
+    let demo_mode = is_demo(&conn)?;
+    drop(conn);
+    if demo_mode {
+        ensure_demo_connection(state)?;
+        let guard = lock(&state.demo);
+        let conn = guard.as_ref().expect("demo connection");
+        run(conn, "demo")
+    } else {
+        let conn = lock(&state.db);
+        let account = active_account(&conn)?
+            .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+        run(&conn, &account)
+    }
+}
+
+#[tauri::command]
+pub fn add_agent(
+    app: AppHandle,
+    name: String,
+    status: String,
+    repository_id: Option<i64>,
+) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    let name = clean_agent_name(&name)?;
+    with_active_connection(&state, |conn, account| {
+        apply_add_agent(conn, account, &name, &status, repository_id)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn update_agent(app: AppHandle, id: i64, status: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        apply_update_agent(conn, account, id, &status)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn remove_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        apply_remove_agent(conn, account, id)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 fn apply_dismiss_new(conn: &Connection, account_id: &str) -> AppResult<usize> {
     let now = crate::now_ts();
     let count = conn.execute(
@@ -1162,6 +1296,17 @@ mod kind_tests {
 
 #[cfg(test)]
 mod history_tests {
+
+    #[test]
+    fn agent_status_and_name_are_validated() {
+        assert!(valid_agent_status("working"));
+        assert!(valid_agent_status("idle"));
+        assert!(valid_agent_status("resting"));
+        assert!(!valid_agent_status("unknown"));
+        assert_eq!(clean_agent_name("  Claude  ").unwrap(), "Claude");
+        assert!(clean_agent_name("   ").is_err());
+        assert!(clean_agent_name(&"a".repeat(25)).is_err());
+    }
     use super::*;
     use crate::db;
 
