@@ -1,6 +1,14 @@
 # Commit Village
 
+[![CI](https://github.com/tonbiattack/commit-village/actions/workflows/ci.yml/badge.svg)](https://github.com/tonbiattack/commit-village/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6.svg)](#動作環境)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB.svg)](https://tauri.app)
+
+> A pixel-art village that grows with your GitHub activity — a desktop companion for Windows.
+
 GitHub のコミットで小さな村が育つ、Windows デスクトップ常駐アプリ。
+エディタやターミナルの邪魔をしない細いストリップで、開発の積み重ねが家・風車・噴水になっていきます。
 
 ![村のストリップ](docs/screenshots/strip.png)
 
@@ -53,9 +61,10 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 
 ## セットアップ
 
-1. [Releases](https://github.com/tonbiattack/commit-village/releases) から `commit-village_x.y.z_x64-setup.exe` をダウンロードして実行します。
-2. 起動すると右下に村が現れます。初回は設定パネルが開きます。
+1. [Releases](https://github.com/tonbiattack/commit-village/releases) から `Commit Village_x.y.z_x64-setup.exe` をダウンロードして実行します。
+2. インストール後は **スタートメニューの「Commit Village」** から起動します（デスクトップ右下に村が現れます）。初回は設定パネルが開きます。
 3. GitHub の Personal Access Token を貼り付けます（Fine-grained PAT 推奨）。
+4. 2 回目以降はスタートメニュー、またはトレイアイコンから起動できます。終了はトレイメニューの「終了」。
 
 ### GitHub トークンの権限
 
@@ -197,7 +206,22 @@ cargo test --manifest-path src-tauri\Cargo.toml live_github -- --ignored --nocap
 2. Windows の「アプリと機能」から Commit Village を削除
 3. 残っている場合は `%APPDATA%\dev.tonbiattack.commit-village` を削除
 
+## コントリビュート
+
+Issue・Pull Request を歓迎します。開発の流れは [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
+
+- バグ報告・機能要望は [Issues](https://github.com/tonbiattack/commit-village/issues) へ
+- 大きめの変更は、先に Issue で方針を相談してください
+- テスト（`cargo test` / `pnpm test`）と `cargo clippy --all-targets -- -D warnings` を通してから PR を送ってください
+- コミットメッセージは Conventional Commits（`feat:`, `fix:`, `docs:` …）に従います
+
+## ロードマップ
+
+実装済みの機能と今後の候補は [Issues](https://github.com/tonbiattack/commit-village/issues?q=is%3Aissue) で管理しています。
+初期リリース（v0.1.0）では、村の成長・ステージ発展・レア建造物・配置カスタマイズ・昼夜と季節・成長の記録・
+AI エージェントの村人表示までを実装しました。
+
 ## ライセンス
 
-[MIT](LICENSE)
+[MIT](LICENSE) — Copyright (c) 2026 tonbiattack
 
