@@ -10,7 +10,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:integrations": "node --test integrations/opencode/commit-village.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

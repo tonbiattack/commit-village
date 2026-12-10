@@ -64,11 +64,17 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 
 ### AIエージェントをローカルイベントで連携する
 
-設定パネルでの登録に加えて、データフォルダの `agent-events.jsonl` に 1 行 1 JSON を追記すると、約 2 秒以内に村人へ反映されます。DeepSeek Harness などの外部ツールから、ソケットや認証なしで状態を送れます。
+設定パネルでの登録に加えて、データフォルダの `agent-events.jsonl` に 1 行 1 JSON を追記すると、約 2 秒以内に村人へ反映されます。ソケットや認証なしで、外部ツールから状態を送れます。
+
+- **Claude Code / DSH**: `integrations/dsh/hooks.json` のフック設定（DSH は Claude Code 互換フックのプラグインが必要）
+- **OpenCode**: `integrations/opencode/commit-village.js` をプラグインフォルダへコピー
+- **その他**: `integrations/agent-event.ps1` を任意のタイミングで呼ぶ
+
+導入手順・制約・セキュリティの詳細は **[integrations/README.md](integrations/README.md)** にまとめています。
 
 ```powershell
-# 同梱のヘルパー（データフォルダは COMMIT_VILLAGE_DATA_DIR、なければ %APPDATA%\dev.tonbiattack.commit-village）
-.\scripts\agent-event.ps1 -Agent Claude -Status working -Repository tonbiattack/commit-village
+# 同梱のエミッタ（データフォルダは COMMIT_VILLAGE_DATA_DIR、なければ %APPDATA%\dev.tonbiattack.commit-village）
+.\integrations\agent-event.ps1 -Agent Claude -Status working -Repository tonbiattack/commit-village
 ```
 
 形式は次のとおりです。
@@ -77,7 +83,7 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 {"id":"一意なID","agent":"Claude","repository":"owner/name","status":"working","at":1700000000}
 ```
 
-- `status` は `working` / `idle` / `resting`（`作業中` / `待機` / `休憩中` も可）。
+- `status` は `working` / `idle` / `resting`。
 - `id` が同じイベントは二重に適用されません。処理済みの行はファイルから消えます。
 - `working` のまま 15 分イベントが届かないエージェントは自動で `idle` になります。
 - `agent` が未登録なら村人を新規作成し、`repository` は既存リポジトリにだけ割り当てます。
@@ -217,6 +223,7 @@ pnpm tauri dev
 
 - `cargo test` — 報酬計算、配置の保存と復元、しきい値、オフライン上限、イベント重複排除、レベルアップ、同期のブランチ処理、レート制限、DB マイグレーション、実績・連続ログイン・装飾ボーナス、履歴スナップショット、景観設定の検証、AIエージェントの登録・検証、ローカルイベントの解析・重複排除・タイムアウト、日次スナップショット・画像デコード、転生の境界と名声ボーナス、施設強化の費用・上限・残高、村の作成・改名・削除・リポジトリ割り当て、過去の取り込みの期間・重複排除・進捗、レア村人の解放条件・抽選の決定性・永続化
 - `pnpm test` — 数値・時間・ラベルのフォーマット、成長スパークライン、景観の解決（時間帯・季節・天候）、段階と転生
+- `pnpm test:integrations` / `pwsh -File integrations/tests/adapters.ps1` — AI エージェント連携アダプターのイベント形式・フック変換
 
 実 GitHub への同期は、トークンを環境変数に入れて手動で確認できます（通常のテストでは実行されません）。
 
