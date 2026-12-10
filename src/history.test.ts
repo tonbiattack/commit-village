@@ -71,6 +71,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
   rare: [],
     agents: [],
     relations: [],
+    trade: { offers: [], visitors: [], visitGold: 30, visitsRemaining: 2 },
   agentStats: [],
     quests: [],
     facilities: [],

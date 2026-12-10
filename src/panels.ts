@@ -1364,6 +1364,7 @@ export class Panel {
     sections.push(agentsCard);
     sections.push(this.relationsCard(state));
     sections.push(this.expeditionCard(state));
+    sections.push(this.tradeCard(state));
     sections.push(this.agentStatsCard(state));
     sections.push(this.storyCard());
     sections.push(this.publicCard());
@@ -2224,6 +2225,122 @@ export class Panel {
     }, 4000);
 
     void refresh(true);
+    return card;
+  }
+
+  private tradeCard(state: VillageState): HTMLElement {
+    const card = h(
+      "section",
+      { class: "card" },
+      h("h3", {}, "交易と旅人"),
+      h(
+        "p",
+        { class: "muted" },
+        "遠征で集めた素材をゴールドに交換できます。旅人は、公開用スナップショットを貼って迎えるとお土産を持ってきます。どちらもこのPCの中だけで完結し、外部へは何も送りません。",
+      ),
+    );
+    if (state.demo) {
+      card.append(h("p", { class: "field-hint" }, "デモモードでは交易できません。"));
+      return card;
+    }
+
+    const stockLine = h("p", { class: "muted" }, "手持ち素材を読み込み中…");
+    card.append(stockLine);
+
+    const offers = h("div", { class: "trade-offers" });
+    card.append(offers);
+
+    const buildOffers = (materials: Record<string, number>) => {
+      offers.replaceChildren();
+      for (const offer of state.trade.offers) {
+        const have = materials[offer.material] ?? 0;
+        const label = h(
+          "span",
+          {},
+          `${EXPEDITION_MATERIALS[offer.material] ?? offer.material}×${offer.cost} → ${offer.gold}G`,
+        );
+        const trade = button("交換する", () => {
+          void this.run(async () => {
+            await api.tradeOffer(offer.id);
+            this.hooks.toast(`${offer.gold}Gを受け取りました`);
+            await refresh(true);
+          });
+        }, "button small");
+        trade.disabled = offer.remaining <= 0 || have < offer.cost;
+        offers.append(
+          h(
+            "div",
+            { class: "trade-offer" },
+            h(
+              "div",
+              { class: "trade-offer-text" },
+              label,
+              h("span", { class: "muted" }, `今日あと${offer.remaining}回・手持ち${have}`),
+            ),
+            trade,
+          ),
+        );
+      }
+    };
+
+    const visitors = h("ul", { class: "trade-visitors" });
+    card.append(
+      h("p", { class: "field-label" }, `旅人を迎える（今日あと${state.trade.visitsRemaining}村・1村${state.trade.visitGold}G）`),
+      h(
+        "p",
+        { class: "field-hint" },
+        "相手の「公開用スナップショット」をコピーして貼り付けてください。同じ村は1回だけ、1日2村までです。",
+      ),
+    );
+    const snapshot = h("textarea", {
+      class: "trade-snapshot",
+      rows: "3",
+      placeholder: "公開用スナップショットのJSONを貼り付け",
+    }) as HTMLTextAreaElement;
+    const welcome = button("迎える", () => {
+      void this.run(async () => {
+        const json = snapshot.value.trim();
+        if (!json) {
+          this.hooks.toast("スナップショットを貼り付けてください", "error");
+          return;
+        }
+        await api.visitVillage(json);
+        snapshot.value = "";
+        this.hooks.toast("旅人がお土産を持ってきました");
+        await refresh(true);
+      });
+    }, "primary");
+    welcome.disabled = state.trade.visitsRemaining <= 0;
+    card.append(snapshot, welcome, h("p", { class: "field-label" }, "最近の旅人"));
+    if (state.trade.visitors.length === 0) {
+      visitors.append(h("li", { class: "field-hint" }, "まだ旅人は来ていません。"));
+    }
+    for (const visitor of state.trade.visitors) {
+      visitors.append(
+        h(
+          "li",
+          {},
+          h("span", {}, visitor.who),
+          h("span", { class: "muted" }, ` ${visitor.commits}コミット・${relativeTime(visitor.at)}`),
+        ),
+      );
+    }
+    card.append(visitors);
+
+    const refresh = async (rebuild: boolean) => {
+      if (rebuild) await this.hooks.refresh();
+      try {
+        const expedition = await api.expeditionState();
+        buildOffers(expedition.materials);
+        const parts = Object.entries(expedition.materials)
+          .filter(([, qty]) => qty > 0)
+          .map(([id, qty]) => `${EXPEDITION_MATERIALS[id] ?? id}×${qty}`);
+        stockLine.textContent = parts.length > 0 ? `手持ち素材: ${parts.join("・")}` : "手持ち素材: まだありません（遠征で集められます）";
+      } catch {
+        stockLine.textContent = "手持ち素材を読み込めませんでした（遠征の記録があるか確認してください）";
+      }
+    };
+    void refresh(false);
     return card;
   }
 

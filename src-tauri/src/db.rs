@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS event_state (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 pub const SCHEMA_V24: &str = r#"
 -- The village chronicle: short stories derived from GitHub activity. Only
@@ -188,6 +188,27 @@ pub const SCHEMA_V26: &str = r#"
 -- City specialization: one free, changeable policy per village. Stored on the
 -- village so two villages can run different styles side by side.
 ALTER TABLE villages ADD COLUMN specialization TEXT NOT NULL DEFAULT 'none';
+"#;
+
+pub const SCHEMA_V27: &str = r#"
+-- Local trade post and visit souvenirs. Both are opt-in, local-only and never
+-- touch GitHub data; the ledger only stores counts per day.
+CREATE TABLE IF NOT EXISTS trade_ledger (
+    account_id TEXT NOT NULL,
+    offer_id   TEXT NOT NULL,
+    day        TEXT NOT NULL,
+    count      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, offer_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS village_visitors (
+    account_id  TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    who         TEXT NOT NULL,
+    commits     INTEGER NOT NULL,
+    at          INTEGER NOT NULL,
+    PRIMARY KEY (account_id, fingerprint)
+);
 "#;
 
 pub const SCHEMA_V23: &str = r#"-- Villager careers. Experience and jobs are cosmetic; retiring keeps the row so
@@ -570,6 +591,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 26 {
         conn.execute_batch(SCHEMA_V26)?;
+    }
+    if version < 27 {
+        conn.execute_batch(SCHEMA_V27)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {
