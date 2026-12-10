@@ -1792,6 +1792,37 @@ pub async fn save_village_image(app: AppHandle, data_base64: String) -> AppResul
     blocking(app, move |_app| save_image(&data_base64)).await
 }
 
+/// Writes every fetched commit to a CSV file and returns its path.
+#[tauri::command]
+pub async fn export_commits_csv(app: AppHandle) -> AppResult<String> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let conn = lock(&state.db);
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(dir) = std::env::var_os("COMMIT_VILLAGE_EXPORT_DIR") {
+            dirs.push(std::path::PathBuf::from(dir));
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            dirs.push(
+                std::path::PathBuf::from(home)
+                    .join("Documents")
+                    .join("Commit Village")
+                    .join("exports"),
+            );
+        }
+        dirs.push(state.data_dir.join("exports"));
+        let mut last_error = None;
+        for dir in dirs {
+            match crate::export::write(&conn, &dir, crate::now_ts()) {
+                Ok(path) => return Ok(path.to_string_lossy().into_owned()),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| crate::error::AppError::msg("書き出し先が見つかりません")))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod kind_tests {
     use super::*;

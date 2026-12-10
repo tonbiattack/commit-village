@@ -10,6 +10,7 @@ mod db;
 mod demo;
 mod error;
 mod evolutions;
+mod export;
 mod game;
 mod github;
 mod kinds;
@@ -127,6 +128,7 @@ pub fn run() {
             commands::revert_agent_tool,
             commands::test_agent_tool,
             commands::save_village_image,
+            commands::export_commits_csv,
             commands::claim_daily_bonus,
             commands::claim_quest,
             commands::sync_now,

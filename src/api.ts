@@ -36,6 +36,7 @@ export const setWindowHeight = (height: number) =>
 export const updateSettings = (patch: Partial<PublicSettings>) =>
   invoke<VillageState>('update_settings', { patch });
 export const backupNow = () => invoke<string | null>('backup_now');
+export const exportCommitsCsv = () => invoke<string>('export_commits_csv');
 export const setDemoMode = (enabled: boolean) =>
   invoke<void>('set_demo_mode', { enabled });
 export const upgradeFacility = (id: string) => invoke<VillageState>('upgrade_facility', { id });
@@ -180,6 +181,7 @@ export const api = {
   setWindowHeight,
   updateSettings,
   backupNow,
+  exportCommitsCsv,
   setDemoMode,
   buyDecoration,
   prestige,
