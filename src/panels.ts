@@ -1362,6 +1362,7 @@ export class Panel {
     );
     agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addJob, addRepo, add));
     sections.push(agentsCard);
+    sections.push(this.relationsCard(state));
     sections.push(this.expeditionCard(state));
     sections.push(this.agentStatsCard(state));
     sections.push(this.storyCard());
@@ -1935,6 +1936,57 @@ export class Panel {
     card.append(grid);
     if (state.demo) {
       card.append(h("p", { class: "muted" }, "デモ中は変更できません。"));
+    }
+    return card;
+  }
+
+  private relationsCard(state: VillageState): HTMLElement {
+    const card = h("section", { class: "card" }, h("h3", {}, "村人同士"));
+    card.append(
+      h(
+        "p",
+        { class: "muted" },
+        "同じリポジトリを担当する村人の関係です。ゲーム上の演出で、実際のAI同士の通信ではありません。",
+      ),
+    );
+    if (state.relations.length === 0) {
+      card.append(
+        h(
+          "p",
+          { class: "field-hint" },
+          "まだ関係は生まれていません。同じリポジトリに村人を割り当てると、少しずつ仲良くなります。",
+        ),
+      );
+      return card;
+    }
+    const labels: Record<string, string> = {
+      acquaintance: "知り合い",
+      friends: "友人",
+      close: "親友",
+    };
+    for (const relation of state.relations.slice(0, 6)) {
+      card.append(
+        h(
+          "div",
+          { class: "relation-row" },
+          h(
+            "div",
+            { class: "relation-head" },
+            h("strong", {}, `${relation.aName} × ${relation.bName}`),
+            h("span", { class: `relation-tier ${relation.tier}` }, labels[relation.tier] ?? relation.tier),
+            h("span", { class: "muted" }, relation.repository),
+          ),
+          h(
+            "div",
+            { class: "relation-meter" },
+            h("span", { style: `width:${relation.affinity}%` }),
+          ),
+          h("div", { class: "field-hint" }, `${relation.event}（${relation.affinity}/100）`),
+        ),
+      );
+    }
+    if (state.relations.length > 6) {
+      card.append(h("p", { class: "field-hint" }, `ほか ${state.relations.length - 6} 組`));
     }
     return card;
   }

@@ -430,6 +430,8 @@ pub struct VillageState {
     /// Named villager agents the user registered. Empty means "no agents";
     /// the village then behaves exactly as before.
     pub agents: Vec<AgentView>,
+    /// Acquaintances, friends and close co-workers among the villagers.
+    pub relations: Vec<crate::relations::RelationView>,
     /// Daily and weekly goals.
     pub quests: Vec<QuestView>,
     pub prestige: PrestigeView,
@@ -959,6 +961,7 @@ pub fn build_state(
             .repository_id
             .map_or(true, |id| village_repositories.contains(&id))
     });
+    let relations = crate::relations::for_agents(conn, account_id, &agents)?;
     Ok(VillageState {
         account,
         demo,
@@ -1015,6 +1018,7 @@ pub fn build_state(
         recent_events,
         new_repositories,
         agents,
+        relations,
         quests: quests(conn, account_id, now)?,
         prestige: prestige_view(conn, account_id)?,
         facilities: facilities(conn, account_id)?,
@@ -1154,6 +1158,7 @@ pub fn empty_state(
         recent_events: Vec::new(),
         new_repositories: Vec::new(),
         agents: Vec::new(),
+        relations: Vec::new(),
         quests: Vec::new(),
         prestige: PrestigeView {
             count: 0,
