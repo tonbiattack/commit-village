@@ -1617,3 +1617,33 @@ label.toggle input:checked::after {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* Agent activity stats ------------------------------------------------ */
+.agent-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.agent-stat-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.agent-stat-status.idle { color: var(--muted); }
+.agent-stat-status.working { color: var(--good); }
+.agent-stat-status.resting { color: #8fa6ff; }
+.agent-stat-figure { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agent-stat-bars { display: flex; align-items: flex-end; gap: 4px; height: 30px; }
+.agent-stat-bar {
+  flex: 1;
+  min-width: 4px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(180deg, var(--good), #3f7d5a);
+  opacity: 0.85;
+}

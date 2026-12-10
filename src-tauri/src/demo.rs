@@ -414,6 +414,26 @@ fn seed_agents(conn: &Connection, now: i64) -> AppResult<()> {
          VALUES ('demo', 'Claude', 'working', ?1, ?3), ('demo', 'Codex', 'resting', ?2, ?3)",
         params![first, second, now],
     )?;
+    let mut ids = conn.prepare("SELECT id FROM villager_agents ORDER BY id")?;
+    let agent_ids: Vec<i64> = ids
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(&claude) = agent_ids.first() {
+        let mut stmt = conn.prepare(
+            "INSERT INTO agent_activity (account_id, agent_id, status, at) VALUES ('demo', ?1, ?2, ?3)",
+        )?;
+        for day in 0..7 {
+            let start = now - (6 - day) * 86_400 - 3 * 3_600;
+            stmt.execute(params![claude, "working", start])?;
+            stmt.execute(params![claude, "idle", start + 2_400 + day * 120])?;
+        }
+    }
+    if let Some(&codex) = agent_ids.get(1) {
+        conn.execute(
+            "INSERT INTO agent_activity (account_id, agent_id, status, at) VALUES ('demo', ?1, 'working', ?2)",
+            params![codex, now - 900],
+        )?;
+    }
     Ok(())
 }
 
@@ -429,6 +449,7 @@ mod tests {
         let state = build_state(&conn, "demo", true, false, &RuntimeSync::default()).unwrap();
         assert_eq!(state.buildings.len(), REPOS.len());
         assert!(state.wallet.gold > 0);
+        assert_eq!(state.agent_stats.len(), 2);
         assert!(state.stats.total > 3_000, "commits: {}", state.stats.total);
         assert!(state.stats.today > 0, "today: {}", state.stats.today);
         assert!(state.stats.pr_merges > 0);

@@ -3,6 +3,11 @@ let toolPreview = "";
 import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
 import { AGENT_STATUSES, agentStatusLabel } from "./agents";
+
+function minutes(seconds: number): string {
+  if (seconds >= 3600) return `${(seconds / 3600).toFixed(1)}h`;
+  return `${Math.max(0, Math.round(seconds / 60))}m`;
+}
 import { KIND_OPTIONS, kindLabel } from "./kinds";
 import { LANDMARKS } from "./landmarks";
 import { sparkline } from "./history";
@@ -1205,6 +1210,7 @@ export class Panel {
     );
     agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addRepo, add));
     sections.push(agentsCard);
+    sections.push(this.agentStatsCard(state));
     sections.push(this.agentToolsCard(state));
 
     // Decorations ----------------------------------------------------------
@@ -1682,6 +1688,48 @@ export class Panel {
     );
 
     return h("div", { class: "stack" }, ...sections);
+  }
+
+  private agentStatsCard(state: VillageState): HTMLElement {
+    const card = h("section", { class: "card" }, h("h3", {}, "活動量"));
+    card.append(
+      h(
+        "p",
+        { class: "muted" },
+        "エージェントの作業時間を状態の切り替えから集計します。30分を超える空白は作業時間に数えません。",
+      ),
+    );
+    if (state.agentStats.length === 0) {
+      card.append(h("p", { class: "field-hint" }, "まだ記録がありません。状態を切り替えると集計が始まります。"));
+      return card;
+    }
+    for (const stat of state.agentStats) {
+      const max = Math.max(1, ...stat.busy);
+      const bars = h("div", { class: "agent-stat-bars" });
+      for (const seconds of stat.busy) {
+        const height = Math.max(2, Math.round((seconds / max) * 26));
+        bars.append(h("span", { class: "agent-stat-bar", style: `height:${height}px` }));
+      }
+      card.append(
+        h(
+          "div",
+          { class: "agent-stat" },
+          h(
+            "div",
+            { class: "agent-stat-head" },
+            h("strong", {}, stat.name),
+            h("span", { class: `agent-stat-status ${stat.status}` }, agentStatusLabel(stat.status)),
+            h(
+              "span",
+              { class: "agent-stat-figure" },
+              `今日 ${minutes(stat.activeToday)}・今週 ${minutes(stat.activeWeek)}・完了 ${stat.completionsWeek}`,
+            ),
+          ),
+          bars,
+        ),
+      );
+    }
+    return card;
   }
 
   private agentToolsCard(state: VillageState): HTMLElement {

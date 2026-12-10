@@ -3,6 +3,7 @@
 mod achievements;
 mod agent_events;
 mod agent_setup;
+mod agent_stats;
 mod backfill;
 mod backup;
 mod commands;

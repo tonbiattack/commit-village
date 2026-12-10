@@ -80,7 +80,19 @@ CREATE TABLE IF NOT EXISTS local_repos (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_V20: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id TEXT NOT NULL,
+    agent_id INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_activity
+    ON agent_activity(account_id, agent_id, at);
+"#;
+
+pub const SCHEMA_VERSION: i64 = 20;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -419,6 +431,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     if version < 19 {
         conn.execute_batch(SCHEMA_V19)?;
         crate::prs::backfill(conn)?;
+    }
+    if version < 20 {
+        conn.execute_batch(SCHEMA_V20)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {
