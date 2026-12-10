@@ -11,6 +11,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     villages: [],
     activeVillage: 0,
     land: { plots: 0, max: 4, nextCost: 600 },
+    seasonal: { season: 'spring', label: '春', todayItemId: 'sakura', collectedToday: false, items: [] },
     villageRepositories: [],
     buildings: [
       {

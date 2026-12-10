@@ -271,6 +271,68 @@ pub struct LandView {
     pub next_cost: Option<i64>,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonalItemView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// How many times this item has been collected, across all seasons.
+    pub count: i64,
+    pub last_collected_at: Option<i64>,
+    /// Whether this is the item offered today.
+    pub today: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonalView {
+    pub season: String,
+    pub label: String,
+    pub today_item_id: String,
+    pub collected_today: bool,
+    pub items: Vec<SeasonalItemView>,
+}
+
+/// The seasonal harvest state for the given account. One item per local day is
+/// offered; collected items stay in the list as a memento.
+pub fn seasonal_view(conn: &Connection, account_id: &str, now: i64) -> AppResult<SeasonalView> {
+    let settings = Settings::load(conn)?;
+    let season_id = crate::seasons::current(settings.raw("season"), now);
+    let info = crate::seasons::season(season_id);
+    let day = local_day(now);
+    let today = crate::seasons::today_item(season_id, &day);
+    let collected_today: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM seasonal_collectibles WHERE account_id = ?1 AND day = ?2",
+        rusqlite::params![account_id, day],
+        |row| row.get(0),
+    )?;
+    let mut items = Vec::new();
+    for item in &info.items {
+        let (count, last): (i64, Option<i64>) = conn.query_row(
+            "SELECT COUNT(*), MAX(collected_at) FROM seasonal_collectibles
+             WHERE account_id = ?1 AND item_id = ?2",
+            rusqlite::params![account_id, item.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        items.push(SeasonalItemView {
+            id: item.id.to_string(),
+            name: item.name.to_string(),
+            description: item.description.to_string(),
+            count,
+            last_collected_at: last,
+            today: item.id == today.id,
+        });
+    }
+    Ok(SeasonalView {
+        season: season_id.to_string(),
+        label: info.label.to_string(),
+        today_item_id: today.id.to_string(),
+        collected_today: collected_today > 0,
+        items,
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageState {
@@ -313,6 +375,8 @@ pub struct VillageState {
     /// Selected window for explicit backfills, in days.
     pub backfill_days: i64,
     pub land: LandView,
+    /// This season's harvest and its collection.
+    pub seasonal: SeasonalView,
     pub generated_at: i64,
 }
 
@@ -821,6 +885,7 @@ pub fn build_state(
                 (plots < crate::game::LAND_MAX_PLOTS).then(|| crate::game::land_cost(plots))
             },
         },
+        seasonal: seasonal_view(conn, account_id, now)?,
         settings: public_settings(&settings),
         decorations,
         catalog,
@@ -946,6 +1011,15 @@ pub fn empty_state(
             plots: 0,
             max: crate::game::LAND_MAX_PLOTS,
             next_cost: Some(crate::game::land_cost(0)),
+        },
+        seasonal: SeasonalView {
+            season: crate::seasons::current(settings.raw("season"), now).to_string(),
+            label: crate::seasons::season(crate::seasons::current(settings.raw("season"), now))
+                .label
+                .to_string(),
+            today_item_id: String::new(),
+            collected_today: false,
+            items: Vec::new(),
         },
         settings: public_settings(&settings),
         decorations: Vec::new(),

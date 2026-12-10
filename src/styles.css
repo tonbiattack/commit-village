@@ -933,6 +933,39 @@ label.toggle input:checked::after {
 .landmark.built .landmark-name { color: var(--gold); }
 
 
+/* Seasonal harvest ------------------------------------------------------- */
+.seasonal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.seasonal-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #1e2a24;
+  border: 1px solid #2c3c33;
+}
+.seasonal-name {
+  font-weight: 700;
+  color: var(--text);
+}
+.seasonal-desc {
+  flex: 1;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.seasonal-count {
+  color: var(--gold);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .evo-list {
   display: grid;
   gap: 12px;

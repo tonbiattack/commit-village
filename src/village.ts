@@ -67,6 +67,7 @@ interface HouseEntry {
 
 interface VillageCallbacks {
   onSelect(building: Building): void;
+  onCollectSeasonal(): void;
   onRare(villager: RareVillager): void;
   onHover(building: Building | null, clientX: number, clientY: number): void;
   onPlace(kind: 'building' | 'decoration', refId: string, x: number): void;
@@ -200,6 +201,7 @@ export class VillageRenderer {
   private clickThrough = false;
   private elapsed = 0;
   private hovered: Building | null = null;
+  private seasonalSprite: Container | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private visibilityHandler = () => this.applyTickerState();
 
@@ -621,8 +623,48 @@ export class VillageRenderer {
     this.layoutHouses(width, height);
     this.drawOverlay(width, height);
     this.syncRareVillagers();
+    this.syncSeasonal();
     this.clampScroll();
     this.app.render();
+  }
+
+  private syncSeasonal(): void {
+    this.seasonalSprite?.destroy({ children: true });
+    this.seasonalSprite = null;
+    const seasonal = this.state?.seasonal;
+    if (!seasonal || seasonal.collectedToday || seasonal.items.length === 0) return;
+    const node = new Container();
+    const glow = new Graphics();
+    glow.circle(0, 0, 22).fill(0xffe6a3, 0.18);
+    glow.circle(0, 0, 13).fill(0xffe6a3, 0.3);
+    node.addChild(glow);
+    const art = new Graphics();
+    art.circle(0, 2, 5).fill(0xf2a7c3);
+    art.circle(-4, -2, 4).fill(0xffd6e2);
+    art.circle(4, -2, 4).fill(0xf58fb0);
+    art.rect(-1, -13, 2, 7).fill(0x6f8f4f);
+    art.ellipse(2, -12, 5, 2.4).fill(0x7fae5c);
+    node.addChild(art);
+    const label = new Text({
+      text: `${seasonal.label}の実り`,
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 10,
+        fill: 0xfff2cc,
+        stroke: { color: 0x1c2018, width: 3 },
+      },
+    });
+    label.anchor.set(0.5, 1);
+    label.y = -18;
+    node.addChild(label);
+    node.x = this.sceneWidth - 148;
+    node.y = Math.round(this.sceneHeight * 0.5) + 2;
+    node.eventMode = 'static';
+    node.hitArea = new Rectangle(-24, -30, 48, 52);
+    node.cursor = 'pointer';
+    node.on('pointertap', () => this.callbacks.onCollectSeasonal());
+    this.overlay.addChild(node);
+    this.seasonalSprite = node;
   }
 
   private drawSky(width: number, height: number): void {
@@ -1382,6 +1424,11 @@ export class VillageRenderer {
     }
     for (const fog of this.fogNodes) {
       fog.node.alpha = 0.92 + Math.sin(this.elapsed * 0.6 + fog.phase) * 0.05;
+    }
+    if (this.seasonalSprite) {
+      const pulse = 1 + Math.sin(this.elapsed * 2.2) * 0.06;
+      this.seasonalSprite.scale.set(pulse);
+      this.seasonalSprite.y = Math.round(this.sceneHeight * 0.5) + 2 + Math.sin(this.elapsed * 1.5) * 2;
     }
     if (this.animations && this.weather === 'snow') {
       this.snowTimer += deltaMs / 1000;

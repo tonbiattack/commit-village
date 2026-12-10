@@ -235,6 +235,18 @@ const renderer = new VillageRenderer(scene, canvas, {
       })
       .catch((error) => showToast(api.errorMessage(error), "error"));
   },
+  onCollectSeasonal() {
+    void api
+      .collectSeasonal()
+      .then((next) => {
+        state = next;
+        updateHud(next);
+        if (rendererReady) renderer.update(next);
+        sfx.play("coin");
+        showToast(`${next.seasonal.label}の実りを集めました +60G`, "ok");
+      })
+      .catch((error) => showToast(api.errorMessage(error), "error"));
+  },
   onRare(villager) {
     sfx.play("unlock");
     showToast(`${villager.name}（${villager.rarity}）が村に来てくれました`, "ok");

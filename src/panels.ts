@@ -1164,6 +1164,42 @@ export class Panel {
       ),
     );
 
+    // Seasonal harvest -----------------------------------------------------
+    const seasonal = state.seasonal;
+    const seasonalRows = h("div", { class: "seasonal-list" });
+    for (const item of seasonal.items) {
+      seasonalRows.append(
+        h(
+          "div",
+          { class: "seasonal-row" },
+          h("span", { class: "seasonal-name" }, item.name),
+          h("span", { class: "seasonal-desc" }, item.description),
+          h(
+            "span",
+            { class: "seasonal-count" },
+            item.today
+              ? seasonal.collectedToday
+                ? "今日は集めました"
+                : "今日の実り"
+              : `${item.count} 個`,
+          ),
+        ),
+      );
+    }
+    sections.push(
+      h(
+        "section",
+        { class: "card" },
+        h("h3", {}, "季節の収集"),
+        h(
+          "p",
+          { class: "muted" },
+          `いまは${seasonal.label}。1日1つ、村に実る季節の実りを集められます（1個 +60G）。`,
+        ),
+        seasonalRows,
+      ),
+    );
+
     // Building kinds -------------------------------------------------------
     const kindRows = h("div", { class: "kind-list" });
     for (const building of state.buildings) {

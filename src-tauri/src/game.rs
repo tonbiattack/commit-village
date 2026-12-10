@@ -544,6 +544,44 @@ pub fn evolve(
     Ok(())
 }
 
+/// Gold awarded for one seasonal harvest.
+pub const SEASONAL_GOLD: i64 = 60;
+
+/// Collects today's seasonal item once. The season is part of the record so a
+/// collection keeps its meaning after the calendar moves on.
+pub fn collect_seasonal(
+    conn: &Connection,
+    account_id: &str,
+    season: &str,
+    item_id: &str,
+    day: &str,
+    now: i64,
+) -> AppResult<i64> {
+    if crate::seasons::item(season, item_id).is_none() {
+        return Err(AppError::msg("この季節の実りではありません"));
+    }
+    let collected: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM seasonal_collectibles WHERE account_id = ?1 AND day = ?2",
+        params![account_id, day],
+        |row| row.get(0),
+    )?;
+    if collected > 0 {
+        return Err(AppError::msg("今日はもう集めました"));
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO seasonal_collectibles (account_id, day, season, item_id, gold, collected_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![account_id, day, season, item_id, SEASONAL_GOLD, now],
+    )?;
+    tx.execute(
+        "UPDATE wallet SET gold = gold + ?1 WHERE account_id = ?2",
+        params![SEASONAL_GOLD, account_id],
+    )?;
+    tx.commit()?;
+    Ok(SEASONAL_GOLD)
+}
+
 /// Total gold per hour from all owned buildings, boosted by decorations.
 ///
 /// Evolved buildings multiply their own level by their evolution bonus, so the
@@ -1174,6 +1212,26 @@ mod tests {
                 assert!(max_level >= 4, "1000/day should reach a high level");
             }
         }
+    }
+
+    #[test]
+    fn seasonal_harvest_pays_once_per_day() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        let gold =
+            collect_seasonal(&conn, "octocat", "spring", "sakura", "2026-04-01", 10).unwrap();
+        assert_eq!(gold, 60);
+        let wallet: i64 = conn
+            .query_row(
+                "SELECT gold FROM wallet WHERE account_id='octocat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(wallet, 60);
+        assert!(collect_seasonal(&conn, "octocat", "spring", "sakura", "2026-04-01", 11).is_err());
+        assert!(collect_seasonal(&conn, "octocat", "spring", "sakura", "2026-04-02", 12).is_ok());
+        assert!(collect_seasonal(&conn, "octocat", "summer", "sakura", "2026-04-03", 13).is_err());
     }
 
     #[test]
