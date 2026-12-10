@@ -1604,6 +1604,59 @@ pub fn story_list(app: AppHandle) -> AppResult<Vec<crate::stories::StoryView>> {
 }
 
 #[tauri::command]
+pub fn expedition_state(app: AppHandle) -> AppResult<crate::expeditions::ExpeditionView> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    if is_demo(&conn)? {
+        return Ok(crate::expeditions::empty_view());
+    }
+    let Some(account) = active_account(&conn)? else {
+        return Ok(crate::expeditions::empty_view());
+    };
+    crate::expeditions::state(&conn, &account, crate::now_ts())
+}
+
+#[tauri::command]
+pub fn expedition_start(
+    app: AppHandle,
+    party: Vec<i64>,
+    destination: String,
+    policy: String,
+    gear: Vec<String>,
+) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    if is_demo(&conn)? {
+        return Err(AppError::msg("デモモードでは遠征できません"));
+    }
+    let Some(account) = active_account(&conn)? else {
+        return Err(AppError::msg("先に GitHub と接続してください"));
+    };
+    crate::expeditions::start(
+        &conn,
+        &account,
+        &party,
+        &destination,
+        &policy,
+        &gear,
+        crate::now_ts(),
+    )
+}
+
+#[tauri::command]
+pub fn expedition_buy_gear(app: AppHandle, item: String) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    if is_demo(&conn)? {
+        return Err(AppError::msg("デモモードでは装備を買えません"));
+    }
+    let Some(account) = active_account(&conn)? else {
+        return Err(AppError::msg("先に GitHub と接続してください"));
+    };
+    crate::expeditions::buy_gear(&conn, &account, &item)
+}
+
+#[tauri::command]
 pub fn public_settings(app: AppHandle) -> AppResult<PublicSettings> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);

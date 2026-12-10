@@ -25,6 +25,7 @@ import type {
   Building,
   BuildingKind,
   Decoration,
+  ExpeditionState,
   LocalGitRepo,
   RareVillager,
   RepoOption,
@@ -56,6 +57,34 @@ const STORY_LABELS: Record<string, string> = {
   festival: "祭り",
   bugfix: "バグ退治",
 };
+
+const EXPEDITION_DESTINATIONS: Record<string, { name: string; hint: string }> = {
+  forest: { name: "若草の森", hint: "1分・やさしい・木材" },
+  ruins: { name: "忘れられた遺跡", hint: "1分20秒・ふつう・布" },
+  cavern: { name: "晶洞の洞窟", hint: "1分40秒・危険・鉱石" },
+};
+
+const EXPEDITION_POLICIES: Record<string, { name: string; hint: string }> = {
+  safe: { name: "安全", hint: "報酬80%・戦力+10" },
+  standard: { name: "標準", hint: "報酬100%" },
+  bold: { name: "強行", hint: "報酬140%・戦力-8" },
+};
+
+const EXPEDITION_GEAR: Record<string, { name: string; hint: string }> = {
+  map: { name: "古地図", hint: "戦力+8・素材+1" },
+  torch: { name: "松明", hint: "戦力+6" },
+  medkit: { name: "薬箱", hint: "戦力+12・素材+1" },
+};
+
+const EXPEDITION_MATERIALS: Record<string, string> = {
+  wood: "木材",
+  cloth: "布",
+  ore: "鉱石",
+};
+
+function expeditionGearLabel(id: string): string {
+  return EXPEDITION_GEAR[id]?.name ?? id;
+}
 
 function storyRow(story: Story): HTMLElement {
   return h(
@@ -1323,6 +1352,7 @@ export class Panel {
     );
     agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addJob, addRepo, add));
     sections.push(agentsCard);
+    sections.push(this.expeditionCard(state));
     sections.push(this.agentStatsCard(state));
     sections.push(this.storyCard());
     sections.push(this.publicCard());
@@ -1901,6 +1931,196 @@ export class Panel {
         ),
       );
     }
+    return card;
+  }
+
+  private expeditionCard(state: VillageState): HTMLElement {
+    const card = h(
+      "section",
+      { class: "card" },
+      h("h3", {}, "遠征"),
+      h(
+        "p",
+        { class: "muted" },
+        "村人を1〜3人選んで、1〜2分の小さな冒険に出せます。結果は自動で戻り、失敗しても村人も素材も失いません。",
+      ),
+    );
+    if (state.demo) {
+      card.append(h("p", { class: "field-hint" }, "デモモードでは遠征できません。"));
+      return card;
+    }
+    const villagers = state.agents.filter((agent) => !agent.retiredAt);
+    if (villagers.length === 0) {
+      card.append(
+        h("p", { class: "field-hint" }, "先に上の「AIエージェント」で村人を登録すると、遠征に出せます。"),
+      );
+      return card;
+    }
+
+    const status = h("div", { class: "expedition-status" });
+    const materialsLine = h("p", { class: "expedition-materials muted" });
+    card.append(materialsLine, status);
+
+    const chosen = new Set<number>();
+    const partyBoxes = h("div", { class: "expedition-party" });
+    for (const agent of villagers) {
+      const input = h("input", { type: "checkbox" });
+      input.addEventListener("change", () => {
+        if (input.checked) {
+          if (chosen.size >= 3) {
+            input.checked = false;
+            this.hooks.toast("遠征できるのは3人までです", "error");
+            return;
+          }
+          chosen.add(agent.id);
+        } else {
+          chosen.delete(agent.id);
+        }
+        syncStart();
+      });
+      partyBoxes.append(
+        h(
+          "label",
+          { class: "expedition-chip" },
+          input,
+          h("span", {}, agent.name),
+          h("span", { class: "muted" }, `Lv${agent.level} ${agentJobLabel(agent.job)}`),
+        ),
+      );
+    }
+
+    const destination = h("select", { "aria-label": "目的地" });
+    for (const option of Object.entries(EXPEDITION_DESTINATIONS)) {
+      destination.append(h("option", { value: option[0] }, `${option[1].name}（${option[1].hint}）`));
+    }
+    const policy = h("select", { "aria-label": "方針" });
+    for (const option of Object.entries(EXPEDITION_POLICIES)) {
+      policy.append(h("option", { value: option[0] }, `${option[1].name}（${option[1].hint}）`));
+    }
+
+    const gearBox = h("div", { class: "expedition-gear" });
+    const gearInputs = new Map<string, HTMLInputElement>();
+    const gearShop = h("div", { class: "expedition-shop" });
+    const start = button("遠征に出す", () => {
+      void this.run(async () => {
+        const gear = [...gearInputs.entries()].filter(([, input]) => input.checked).map(([id]) => id);
+        await api.expeditionStart([...chosen], destination.value, policy.value, gear);
+        this.hooks.toast("遠征に出発しました");
+        await refresh(true);
+      });
+    }, "primary");
+
+    card.append(
+      h("div", { class: "expedition-form" },
+        h("p", { class: "field-label" }, "パーティ（最大3人）"),
+        partyBoxes,
+        h("div", { class: "expedition-selects" },
+          field("目的地", destination),
+          field("方針", policy),
+        ),
+        h("p", { class: "field-label" }, "装備"),
+        gearBox,
+        gearShop,
+        start,
+      ),
+    );
+
+    const syncStart = () => {
+      start.disabled = chosen.size === 0 || current?.run?.status === "running";
+    };
+
+    let current: ExpeditionState | null = null;
+    let previousStatus: string | null = null;
+    const renderGear = () => {
+      if (!current) return;
+      gearBox.replaceChildren();
+      gearInputs.clear();
+      if (current.gear.length === 0) {
+        gearBox.append(h("span", { class: "field-hint" }, "まだ装備がありません。下から買えます。"));
+      }
+      for (const id of current.gear) {
+        const input = h("input", { type: "checkbox" });
+        gearInputs.set(id, input);
+        gearBox.append(
+          h("label", { class: "expedition-chip" }, input, h("span", {}, expeditionGearLabel(id)),
+            h("span", { class: "muted" }, EXPEDITION_GEAR[id]?.hint ?? "")),
+        );
+      }
+      gearShop.replaceChildren();
+      for (const item of current.gearShop) {
+        if (current.gear.includes(item.id)) continue;
+        const buy = button(`${expeditionGearLabel(item.id)}を買う ${item.cost}G`, () => {
+          void this.run(async () => {
+            await api.expeditionBuyGear(item.id);
+            this.hooks.toast(`${expeditionGearLabel(item.id)}を手に入れました`);
+            await refresh(true);
+            await this.hooks.refresh();
+          });
+        }, "button small");
+        gearShop.append(h("div", { class: "expedition-shop-row" }, buy,
+          h("span", { class: "muted" }, EXPEDITION_GEAR[item.id]?.hint ?? "")));
+      }
+    };
+
+    const refresh = async (reloadGear: boolean) => {
+      try {
+        current = await api.expeditionState();
+      } catch {
+        status.replaceChildren(h("p", { class: "field-hint" }, "遠征のようすを読み込めませんでした。"));
+        return;
+      }
+      if (reloadGear) renderGear();
+      const run = current.run;
+      const parts = Object.entries(current.materials)
+        .filter(([, qty]) => qty > 0)
+        .map(([id, qty]) => `${EXPEDITION_MATERIALS[id] ?? id}×${qty}`);
+      materialsLine.textContent = parts.length > 0 ? `素材: ${parts.join("・")}` : "素材: まだありません";
+
+      status.replaceChildren();
+      if (!run) {
+        status.append(h("p", { class: "field-hint" }, "まだ遠征の記録はありません。"));
+      } else {
+        const dest = EXPEDITION_DESTINATIONS[run.destination]?.name ?? run.destination;
+        const pol = EXPEDITION_POLICIES[run.policy]?.name ?? run.policy;
+        const now = Math.floor(Date.now() / 1000);
+        const total = Math.max(1, run.endsAt - run.startedAt);
+        const progress = run.status === "done" ? 100 : pct(now - run.startedAt, total);
+        const countdown = run.status === "done" ? "帰還済み" : `あと ${Math.max(0, run.endsAt - now)} 秒`;
+        const head = h("div", { class: "expedition-head" },
+          h("strong", {}, `${dest}・${pol}`),
+          h("span", { class: `expedition-state ${run.status}` }, countdown),
+        );
+        status.append(head);
+        status.append(
+          h("div", { class: "expedition-bar" }, h("span", { style: `width:${progress}%` })),
+        );
+        const log = h("ul", { class: "expedition-log" });
+        for (const line of run.log.slice(-6)) {
+          log.append(h("li", {}, h("span", { class: "muted" }, relativeTime(line.at)), line.text));
+        }
+        status.append(log);
+        if (run.status === "done") {
+          const material = run.rewardMaterial ? (EXPEDITION_MATERIALS[run.rewardMaterial] ?? run.rewardMaterial) : "";
+          const reward = run.outcome === "success"
+            ? `成功: ${material}×${run.rewardQty ?? 0}・${run.rewardGold ?? 0}G`
+            : `撤退: ${material}×${run.rewardQty ?? 0}（失ったものはありません）`;
+          status.append(h("p", { class: `expedition-result ${run.outcome ?? ""}` }, reward));
+        }
+      }
+      if (run?.status === "done" && previousStatus === "running") void this.hooks.refresh();
+      previousStatus = run?.status ?? null;
+      syncStart();
+    };
+
+    const timer = window.setInterval(() => {
+      if (!card.isConnected) {
+        window.clearInterval(timer);
+        return;
+      }
+      void refresh(false);
+    }, 4000);
+
+    void refresh(true);
     return card;
   }
 

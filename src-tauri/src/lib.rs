@@ -12,6 +12,7 @@ mod demo;
 mod error;
 mod events;
 mod evolutions;
+mod expeditions;
 mod export;
 mod game;
 mod github;
@@ -148,6 +149,9 @@ pub fn run() {
             commands::claim_quest,
             commands::sync_now,
             commands::story_list,
+            commands::expedition_state,
+            commands::expedition_start,
+            commands::expedition_buy_gear,
             commands::public_settings,
             commands::active_account_view,
             commands::show_window,
