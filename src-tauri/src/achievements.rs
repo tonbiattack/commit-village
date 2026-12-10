@@ -131,6 +131,146 @@ pub const ACHIEVEMENTS: &[AchievementDef] = &[
         target: 10,
         reward: 800,
     },
+    AchievementDef {
+        id: "commits-50",
+        name: "50コミット",
+        description: "報酬対象のコミットを50回積む",
+        target: 50,
+        reward: 200,
+    },
+    AchievementDef {
+        id: "commits-500",
+        name: "500コミット",
+        description: "報酬対象のコミットを500回積む",
+        target: 500,
+        reward: 600,
+    },
+    AchievementDef {
+        id: "commits-2500",
+        name: "2500コミット",
+        description: "報酬対象のコミットを2500回積む",
+        target: 2500,
+        reward: 2000,
+    },
+    AchievementDef {
+        id: "commits-10000",
+        name: "10000コミット",
+        description: "報酬対象のコミットを10000回積む",
+        target: 10000,
+        reward: 5000,
+    },
+    AchievementDef {
+        id: "buildings-15",
+        name: "広がる村",
+        description: "15のリポジトリが建物になる",
+        target: 15,
+        reward: 1200,
+    },
+    AchievementDef {
+        id: "buildings-20",
+        name: "いくつもの家",
+        description: "20のリポジトリが建物になる",
+        target: 20,
+        reward: 2000,
+    },
+    AchievementDef {
+        id: "pr-50",
+        name: "マージの職人",
+        description: "PRを50回マージする",
+        target: 50,
+        reward: 800,
+    },
+    AchievementDef {
+        id: "issues-50",
+        name: "Issueの掃除屋",
+        description: "Issueを50件クローズする",
+        target: 50,
+        reward: 800,
+    },
+    AchievementDef {
+        id: "release-10",
+        name: "リリースの常連",
+        description: "リリースを10回出す",
+        target: 10,
+        reward: 900,
+    },
+    AchievementDef {
+        id: "languages-6",
+        name: "六つの言葉",
+        description: "6つの言語のリポジトリを持つ",
+        target: 6,
+        reward: 600,
+    },
+    AchievementDef {
+        id: "decorations-7",
+        name: "村じゅうの装い",
+        description: "装飾を7つ設置する",
+        target: 7,
+        reward: 800,
+    },
+    AchievementDef {
+        id: "streak-14",
+        name: "十四日連続",
+        description: "14日連続で活動する",
+        target: 14,
+        reward: 800,
+    },
+    AchievementDef {
+        id: "streak-100",
+        name: "百日連続",
+        description: "100日連続で活動する",
+        target: 100,
+        reward: 3000,
+    },
+    AchievementDef {
+        id: "villages-3",
+        name: "三つの村",
+        description: "村を3つ持つ",
+        target: 3,
+        reward: 700,
+    },
+    AchievementDef {
+        id: "agents-3",
+        name: "村人の輪",
+        description: "AIエージェントを3人登録する",
+        target: 3,
+        reward: 500,
+    },
+    AchievementDef {
+        id: "rare-4",
+        name: "旅人を迎える",
+        description: "レア村人を4人集める",
+        target: 4,
+        reward: 1000,
+    },
+    AchievementDef {
+        id: "rare-8",
+        name: "村人図鑑の完成",
+        description: "8人のレア村人をすべて集める",
+        target: 8,
+        reward: 3000,
+    },
+    AchievementDef {
+        id: "prestige-1",
+        name: "生まれ変わり",
+        description: "一度転生して名声を得る",
+        target: 1,
+        reward: 2000,
+    },
+    AchievementDef {
+        id: "facilities-6",
+        name: "施設の充実",
+        description: "記念施設の強化を合計6レベル行う",
+        target: 6,
+        reward: 1200,
+    },
+    AchievementDef {
+        id: "quests-10",
+        name: "約束を守る人",
+        description: "クエストの報酬を10回受け取る",
+        target: 10,
+        reward: 600,
+    },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,6 +305,12 @@ struct Metrics {
     languages: i64,
     decorations: i64,
     longest_streak: i64,
+    villages: i64,
+    agents: i64,
+    rare: i64,
+    prestige: i64,
+    facility_levels: i64,
+    quests_claimed: i64,
 }
 
 fn metrics(conn: &Connection, account_id: &str) -> AppResult<Metrics> {
@@ -202,6 +348,18 @@ fn metrics(conn: &Connection, account_id: &str) -> AppResult<Metrics> {
         params![account_id],
         |row| row.get(0),
     )?;
+    let count = |sql: &str| -> AppResult<i64> {
+        Ok(conn.query_row(sql, params![account_id], |row| row.get(0))?)
+    };
+    let villages = count("SELECT COUNT(*) FROM villages WHERE account_id = ?1")?;
+    let agents = count("SELECT COUNT(*) FROM villager_agents WHERE account_id = ?1")?;
+    let rare = count("SELECT COUNT(*) FROM rare_villagers WHERE account_id = ?1")?;
+    let facility_levels =
+        count("SELECT COALESCE(SUM(level), 0) FROM facility_upgrades WHERE account_id = ?1")?;
+    let quests_claimed = count("SELECT COUNT(*) FROM quest_claims WHERE account_id = ?1")?;
+    let prestige = crate::db::get_setting(conn, "prestige_count")?
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
 
     let mut days: BTreeMap<NaiveDate, ()> = BTreeMap::new();
     let mut stmt = conn.prepare(
@@ -239,6 +397,12 @@ fn metrics(conn: &Connection, account_id: &str) -> AppResult<Metrics> {
         languages,
         decorations,
         longest_streak: longest,
+        villages,
+        agents,
+        rare,
+        prestige,
+        facility_levels,
+        quests_claimed,
     })
 }
 
@@ -251,14 +415,21 @@ fn local_date(timestamp: i64) -> Option<NaiveDate> {
 
 fn progress_for(def: &AchievementDef, metrics: &Metrics) -> i64 {
     match def.id {
-        "first-step" | "commits-10" | "commits-100" | "commits-1000" => metrics.rewarded_commits,
-        "buildings-3" | "buildings-6" => metrics.buildings,
-        "pr-10" => metrics.pr_merges,
-        "issues-10" => metrics.issues_closed,
-        "release-3" => metrics.releases,
-        "languages-4" => metrics.languages,
-        "decorations-4" => metrics.decorations,
-        "streak-7" => metrics.longest_streak,
+        "first-step" | "commits-10" | "commits-100" | "commits-1000" | "commits-50"
+        | "commits-500" | "commits-2500" | "commits-10000" => metrics.rewarded_commits,
+        "buildings-3" | "buildings-6" | "buildings-15" | "buildings-20" => metrics.buildings,
+        "pr-10" | "pr-50" => metrics.pr_merges,
+        "issues-10" | "issues-50" => metrics.issues_closed,
+        "release-3" | "release-10" => metrics.releases,
+        "languages-4" | "languages-6" => metrics.languages,
+        "decorations-4" | "decorations-7" => metrics.decorations,
+        "streak-7" | "streak-14" | "streak-100" => metrics.longest_streak,
+        "villages-3" => metrics.villages,
+        "agents-3" => metrics.agents,
+        "rare-4" | "rare-8" => metrics.rare,
+        "prestige-1" => metrics.prestige,
+        "facilities-6" => metrics.facility_levels,
+        "quests-10" => metrics.quests_claimed,
         _ => 0,
     }
     .min(1_000_000)
@@ -496,6 +667,54 @@ mod tests {
         let catalog = refresh(&conn, "u", now)?;
         let streak = catalog.iter().find(|a| a.id == "streak-7").unwrap();
         assert!(streak.progress >= 3, "progress {}", streak.progress);
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_stays_large_and_unique() {
+        let mut ids = std::collections::BTreeSet::new();
+        for def in ACHIEVEMENTS {
+            assert!(ids.insert(def.id), "duplicate achievement id {}", def.id);
+            assert!(def.target > 0 && def.reward > 0 && !def.name.is_empty());
+        }
+        assert!(
+            ACHIEVEMENTS.len() >= 30,
+            "expected at least 30 achievements, got {}",
+            ACHIEVEMENTS.len()
+        );
+    }
+
+    #[test]
+    fn collection_metrics_drive_new_achievements() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        conn.execute(
+            "INSERT INTO villages (account_id, name, created_at) VALUES ('u', 'v', 0)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO villager_agents (account_id, name, status, created_at)
+             VALUES ('u', 'a', 'idle', 0)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO rare_villagers (account_id, villager_id, unlocked_at, source)
+             VALUES ('u', 'traveler', 0, 'test')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO quest_claims (account_id, quest_id, period_key, claimed_at, reward)
+             VALUES ('u', 'daily_commits', '2026-12-10', 0, 40)",
+            [],
+        )?;
+        db::set_setting(&conn, "prestige_count", "1")?;
+        let catalog = refresh(&conn, "u", 100)?;
+        let progress = |id: &str| catalog.iter().find(|a| a.id == id).unwrap().progress;
+        assert_eq!(progress("villages-3"), 1);
+        assert_eq!(progress("agents-3"), 1);
+        assert_eq!(progress("rare-4"), 1);
+        assert_eq!(progress("quests-10"), 1);
+        assert_eq!(progress("prestige-1"), 1);
         Ok(())
     }
 }
