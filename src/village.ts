@@ -5,6 +5,7 @@ import { dayPhase, languageKey, truncate, type DayPhase } from './format';
 import { resolvePhase, resolveSeason, resolveWeather, type SceneryWeather } from './scenery';
 import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season';
 import { stageFor } from './stage';
+import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
 import {
@@ -155,6 +156,12 @@ export class VillageRenderer {
   private overlay = new Graphics();
   private sky = new Graphics();
   private fxLayer = new Container();
+  private fogLayer = new Container();
+  private fogNodes: { node: Container; phase: number }[] = [];
+  private puffs: { node: Graphics; vx: number; vy: number; life: number }[] = [];
+  private plotXs: number[] = [];
+  private knownBuildings = 0;
+  private knownOpen = 0;
   private sparks: Spark[] = [];
   private tint: SeasonalTint = seasonalTint(seasonOf(new Date().getMonth() + 1));
   private phase: DayPhase = dayPhase(new Date().getHours());
@@ -216,7 +223,7 @@ export class VillageRenderer {
     });
     this.app = app;
     app.stage.addChild(this.sky, this.stageRoot);
-    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.buildingLayer, this.villagerLayer, this.rareLayer, this.fxLayer, this.overlay);
+    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.fogLayer, this.buildingLayer, this.villagerLayer, this.rareLayer, this.fxLayer, this.overlay);
     app.ticker.add((ticker) => this.tick(ticker.deltaMS));
     app.ticker.maxFPS = 30;
 
@@ -552,10 +559,27 @@ export class VillageRenderer {
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
     this.clearLayer(this.rareLayer);
+    this.clearLayer(this.fogLayer);
+    this.fogNodes = [];
     this.rareSprites.clear();
     this.houses = [];
     this.villagers = [];
+    const previousBuildings = this.knownBuildings;
+    const previousOpen = this.knownOpen;
+    this.knownBuildings = this.state.buildings.length;
+    this.knownOpen = openPlotCount(this.state.buildings);
     this.layout();
+    if (this.animations && previousBuildings > 0) {
+      if (this.state.buildings.length > previousBuildings) {
+        for (const house of this.houses.slice(previousBuildings)) {
+          this.spawnFogPuffs(house.x, house.node.y - 26);
+        }
+      }
+      if (this.knownOpen > previousOpen) {
+        const x = this.plotXs[Math.max(0, this.knownOpen - 1)];
+        if (x !== undefined) this.spawnFogPuffs(x, this.sceneHeight * 0.62 + 12);
+      }
+    }
     this.applyTickerState();
   }
 
@@ -574,6 +598,8 @@ export class VillageRenderer {
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
     this.clearLayer(this.rareLayer);
+    this.clearLayer(this.fogLayer);
+    this.fogNodes = [];
     this.rareSprites.clear();
     this.houses = [];
     this.villagers = [];
@@ -873,6 +899,64 @@ export class VillageRenderer {
     }
   }
 
+  private drawPlot(x: number, baseY: number, open: boolean, index: number): void {
+    const width = PLOT_WIDTH;
+    const height = 78;
+    const top = baseY - height + 12;
+    const node = new Container();
+    const g = new Graphics();
+    g.roundRect(-width / 2, top, width, height, 8).fill(open ? 0x2f3542 : 0x0b0e14, open ? 0.45 : 0.6);
+    g.roundRect(-width / 2, top, width, height, 8).stroke({
+      color: 0x8a7351,
+      width: 1,
+      alpha: open ? 0.65 : 0.22,
+    });
+    if (open) {
+      g.moveTo(-width / 2 + 12, top + height - 14)
+        .lineTo(width / 2 - 12, top + height - 14)
+        .stroke({ color: 0x9d8a66, width: 1, alpha: 0.5 });
+      g.rect(-3, top + height - 30, 6, 16).fill(0x6d5a3e, 0.9);
+      g.rect(-11, top + height - 34, 22, 8).fill(0x7d6a4a, 0.9);
+    } else {
+      g.circle(-14, top + 30, 15).fill(0x3a4256, 0.22);
+      g.circle(13, top + 46, 19).fill(0x2a3243, 0.26);
+      g.circle(-2, top + 60, 12).fill(0x353e52, 0.2);
+    }
+    const label = new Text({
+      text: open ? '新しい区画' : '？',
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: open ? 9 : 14,
+        fill: open ? 0xdcc9a6 : 0x9aa3ad,
+        stroke: { color: 0x0b0e14, width: 3 },
+      },
+    });
+    label.anchor.set(0.5);
+    label.y = top + height / 2 - (open ? 8 : 0);
+    label.alpha = open ? 0.85 : 0.45;
+    node.addChild(g, label);
+    node.x = x;
+    this.fogLayer.addChild(node);
+    this.fogNodes.push({ node, phase: index * 1.9 });
+  }
+
+  private spawnFogPuffs(x: number, y: number): void {
+    if (!this.app) return;
+    for (let index = 0; index < 8; index += 1) {
+      const puff = new Graphics();
+      puff.circle(0, 0, 6 + (index % 3) * 3).fill(0xb9c6d8, 0.32);
+      puff.x = x + ((index % 4) - 1.5) * 14;
+      puff.y = y + ((index % 3) - 1) * 8;
+      this.fxLayer.addChild(puff);
+      this.puffs.push({
+        node: puff,
+        vx: ((index % 5) - 2) * 4,
+        vy: -14 - (index % 3) * 6,
+        life: 1.6,
+      });
+    }
+  }
+
   /** Village length in pixels, including custom placements. */
   private computeContentWidth(width: number): number {
     const buildings = this.state?.buildings ?? [];
@@ -880,7 +964,9 @@ export class VillageRenderer {
     const total = widths.length
       ? widths.reduce((sum, w) => sum + w + 26, 0) - 26
       : 0;
-    const base = Math.max(total, width - 48);
+    const span = plotSpan(totalPlotCount(buildings));
+    const block = total + (buildings.length ? 26 : 0) + span;
+    const base = Math.max(block, width - 48);
     let content = base;
     buildings.forEach((building, index) => {
       if (building.position == null) return;
@@ -940,7 +1026,13 @@ export class VillageRenderer {
       : 0;
     const contentWidth = this.contentWidth;
     this.maxScroll = Math.max(0, contentWidth - width + 48);
-    let x = total < width - 48 ? (width - total) / 2 : 24;
+    const open = openPlotCount(buildings);
+    const plots = BASE_PLOTS + open;
+    const span = plotSpan(plots);
+    const block = total + (buildings.length ? gap : 0) + span;
+    this.plotXs = [];
+    const startX = block < width - 48 ? (width - block) / 2 : 24;
+    let x = startX;
     buildings.forEach((building, index) => {
       const houseWidth = widths[index];
       const custom = building.position;
@@ -977,6 +1069,12 @@ export class VillageRenderer {
       this.spawnVillagers(building, cx, baseY, node);
       if (custom == null) x += houseWidth + gap;
     });
+    const plotStart = startX + total + (buildings.length ? gap : 0);
+    for (let index = 0; index < plots; index += 1) {
+      const plotX = plotStart + index * (PLOT_WIDTH + PLOT_GAP);
+      this.plotXs.push(plotX);
+      this.drawPlot(plotX, baseY, index < open, index);
+    }
     this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
     this.stageRoot.x = -this.scrollX;
     this.drawAgents(width, height, baseY);
@@ -1260,6 +1358,21 @@ export class VillageRenderer {
   private tick(deltaMs: number): void {
     if (!this.state) return;
     this.elapsed += deltaMs / 1000;
+    for (const puff of this.puffs) {
+      puff.life -= deltaMs / 1000;
+      puff.node.x += puff.vx * (deltaMs / 1000);
+      puff.node.y += puff.vy * (deltaMs / 1000);
+      puff.node.alpha = Math.max(0, puff.life / 1.6);
+    }
+    for (let index = this.puffs.length - 1; index >= 0; index -= 1) {
+      if (this.puffs[index].life <= 0) {
+        this.puffs[index].node.destroy();
+        this.puffs.splice(index, 1);
+      }
+    }
+    for (const fog of this.fogNodes) {
+      fog.node.alpha = 0.92 + Math.sin(this.elapsed * 0.6 + fog.phase) * 0.05;
+    }
     if (this.animations && this.weather === 'snow') {
       this.snowTimer += deltaMs / 1000;
       if (this.snowTimer > 0.3) {
