@@ -132,6 +132,7 @@ export interface PublicSettings {
   notifyDailyBonus: boolean;
   notifyLevelUp: boolean;
   notifyQuestReady: boolean;
+  notificationPreset: "aggregate" | "important" | "off";
 }
 
 export interface Decoration {

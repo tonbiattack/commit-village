@@ -20,6 +20,7 @@ const KEY_QUESTS: &str = "notified_quests";
 
 /// One desktop notification. Kept plain so it can be unit tested without a
 /// window or a notification backend.
+#[derive(Clone)]
 pub struct Notice {
     pub title: String,
     pub body: String,
@@ -81,18 +82,61 @@ pub fn daily_bonus_notice(gold: i64) -> Option<Notice> {
     })
 }
 
+/// The user-facing notification policy. `aggregate` is the default and merges
+/// several notices from one evaluation into a single toast.
+pub fn preset(settings: &Settings) -> &'static str {
+    match settings.raw("notification_preset") {
+        "important" => "important",
+        "off" => "off",
+        _ => "aggregate",
+    }
+}
+
+/// `important` only tells the user about level ups; `off` silences desktop
+/// notifications entirely. Markers are still persisted so turning the preset
+/// back on does not replay old events.
+pub fn apply_preset(preset: &str, level: Vec<Notice>, quest: Vec<Notice>) -> Vec<Notice> {
+    match preset {
+        "off" => Vec::new(),
+        "important" => level,
+        _ => aggregate(level.into_iter().chain(quest).collect()),
+    }
+}
+
+fn aggregate(notices: Vec<Notice>) -> Vec<Notice> {
+    if notices.len() <= 1 {
+        return notices;
+    }
+    let count = notices.len();
+    let body = notices
+        .iter()
+        .map(|notice| format!("・{}", notice.title))
+        .collect::<Vec<_>>()
+        .join("\n");
+    vec![Notice {
+        title: format!("村の更新 {count}件"),
+        body,
+    }]
+}
+
+/// Daily bonus is "nice to have": `important` and `off` suppress it.
+pub fn daily_enabled(settings: &Settings) -> bool {
+    enabled(settings, "notify_daily_bonus") && preset(settings) == "aggregate"
+}
+
 /// Evaluates all notification types, persists the markers and returns the
 /// notices that should be shown now.
 pub fn evaluate(conn: &Connection, state: &VillageState) -> AppResult<Vec<Notice>> {
     let settings = Settings::load(conn)?;
-    let mut notices = Vec::new();
+    let mut level = Vec::new();
+    let mut quest = Vec::new();
 
     if enabled(&settings, "notify_level_up") {
         let (found, marker) = level_up_notices(settings.raw(KEY_LEVELS), &state.buildings);
         if !found.is_empty() {
             db::set_setting(conn, KEY_LEVELS, &marker)?;
         }
-        notices.extend(found);
+        level.extend(found);
     }
 
     if enabled(&settings, "notify_quest_ready") {
@@ -100,10 +144,10 @@ pub fn evaluate(conn: &Connection, state: &VillageState) -> AppResult<Vec<Notice
         if marker != settings.raw(KEY_QUESTS) {
             db::set_setting(conn, KEY_QUESTS, &marker)?;
         }
-        notices.extend(found);
+        quest.extend(found);
     }
 
-    Ok(notices)
+    Ok(apply_preset(preset(&settings), level, quest))
 }
 
 /// Sends one notification. Failures are logged and otherwise ignored: a
@@ -202,5 +246,37 @@ mod tests {
         let (notices, marker) = quest_ready_notices("", &[quest("x", 1, 3, false)]);
         assert!(notices.is_empty());
         assert_eq!(marker, "[]");
+    }
+
+    fn notice(title: &str) -> Notice {
+        Notice {
+            title: title.into(),
+            body: "body".into(),
+        }
+    }
+
+    #[test]
+    fn presets_control_which_notices_are_shown() {
+        let level = vec![notice("Lv4")];
+        let quest = vec![notice("クエスト達成")];
+
+        // aggregate: several notices become a single toast.
+        let merged = apply_preset("aggregate", level.clone(), quest.clone());
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "村の更新 2件");
+        assert!(merged[0].body.contains("Lv4"));
+        assert!(merged[0].body.contains("クエスト達成"));
+        // A single notice is passed through untouched.
+        let single = apply_preset("aggregate", level.clone(), Vec::new());
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].title, "Lv4");
+
+        // important: level ups only.
+        let important = apply_preset("important", level.clone(), quest.clone());
+        assert_eq!(important.len(), 1);
+        assert_eq!(important[0].title, "Lv4");
+
+        // off: nothing.
+        assert!(apply_preset("off", level, quest).is_empty());
     }
 }
