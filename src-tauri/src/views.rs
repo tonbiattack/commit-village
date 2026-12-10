@@ -374,6 +374,8 @@ pub struct VillageState {
     pub backfill: Option<crate::backfill::BackfillView>,
     /// Selected window for explicit backfills, in days.
     pub backfill_days: i64,
+    /// Local repositories watched for unpushed commits.
+    pub local_repos: Vec<crate::local_git::LocalRepoView>,
     pub land: LandView,
     /// This season's harvest and its collection.
     pub seasonal: SeasonalView,
@@ -905,6 +907,7 @@ pub fn build_state(
         backfill_days: db::get_setting(conn, "backfill_days")?
             .and_then(|value| value.parse().ok())
             .unwrap_or(90),
+        local_repos: crate::local_git::list(conn)?,
         generated_at: now,
     })
 }
@@ -1045,6 +1048,7 @@ pub fn empty_state(
         village_repositories: Vec::new(),
         backfill: None,
         backfill_days: 90,
+        local_repos: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {

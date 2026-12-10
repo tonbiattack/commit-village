@@ -287,6 +287,16 @@ export interface Seasonal {
   items: SeasonalItem[];
 }
 
+export interface LocalRepo {
+  id: number;
+  path: string;
+  repositoryId: number | null;
+  repository: string | null;
+  enabled: boolean;
+  lastCheckedAt: number;
+  lastError: string | null;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -310,6 +320,7 @@ export interface VillageState {
   villageRepositories: VillageRepo[];
   backfill: Backfill | null;
   backfillDays: number;
+  localRepos: LocalRepo[];
   land: Land;
   seasonal: Seasonal;
   auth: TokenReport | null;

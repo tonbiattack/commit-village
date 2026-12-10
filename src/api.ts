@@ -38,6 +38,16 @@ export const upgradeFacility = (id: string) => invoke<VillageState>('upgrade_fac
 export const buyLand = () => invoke<VillageState>('buy_land');
 export const collectSeasonal = () => invoke<VillageState>('collect_seasonal');
 
+export const addLocalRepo = (path: string, repositoryId: number | null) =>
+  invoke<VillageState['localRepos']>('add_local_repo', { path, repositoryId });
+export const removeLocalRepo = (id: number) =>
+  invoke<VillageState['localRepos']>('remove_local_repo', { id });
+export const setLocalRepoEnabled = (id: number, enabled: boolean) =>
+  invoke<VillageState['localRepos']>('set_local_repo_enabled', { id, enabled });
+export const setLocalRepoRepository = (id: number, repositoryId: number | null) =>
+  invoke<VillageState['localRepos']>('set_local_repo_repository', { id, repositoryId });
+export const pollLocalRepos = () => invoke<number>('poll_local_repos');
+
 export const prestige = () => invoke<VillageState>('prestige');
 
 export const createVillage = (name: string) => invoke<VillageState>('create_village', { name });
@@ -127,6 +137,11 @@ export const api = {
   setBuildingKind,
   evolveBuilding,
   collectSeasonal,
+  addLocalRepo,
+  removeLocalRepo,
+  setLocalRepoEnabled,
+  setLocalRepoRepository,
+  pollLocalRepos,
   movePlacement,
   resetPlacements,
   dismissNewRepositories,

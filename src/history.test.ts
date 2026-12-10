@@ -85,6 +85,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     newRepositories: [],
     backfill: null,
     backfillDays: 90,
+    localRepos: [],
     generatedAt: 0,
     ...overrides,
   };

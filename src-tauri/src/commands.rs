@@ -792,6 +792,88 @@ pub fn evolve_building(
 
 /// Collects today's seasonal harvest.
 #[tauri::command]
+pub fn local_repos(app: AppHandle) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    crate::local_git::list(&conn)
+}
+
+#[tauri::command]
+pub fn add_local_repo(
+    app: AppHandle,
+    path: String,
+    repository_id: Option<i64>,
+) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    crate::local_git::add(&conn, &path, repository_id, crate::now_ts())?;
+    let repos = crate::local_git::list(&conn)?;
+    drop(conn);
+    notify(&app);
+    Ok(repos)
+}
+
+#[tauri::command]
+pub fn remove_local_repo(
+    app: AppHandle,
+    id: i64,
+) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    crate::local_git::remove(&conn, id)?;
+    let repos = crate::local_git::list(&conn)?;
+    drop(conn);
+    notify(&app);
+    Ok(repos)
+}
+
+#[tauri::command]
+pub fn set_local_repo_enabled(
+    app: AppHandle,
+    id: i64,
+    enabled: bool,
+) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    crate::local_git::set_enabled(&conn, id, enabled)?;
+    let repos = crate::local_git::list(&conn)?;
+    drop(conn);
+    notify(&app);
+    Ok(repos)
+}
+
+#[tauri::command]
+pub fn set_local_repo_repository(
+    app: AppHandle,
+    id: i64,
+    repository_id: Option<i64>,
+) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    crate::local_git::set_repository(&conn, id, repository_id)?;
+    let repos = crate::local_git::list(&conn)?;
+    drop(conn);
+    notify(&app);
+    Ok(repos)
+}
+
+#[tauri::command]
+pub fn poll_local_repos(app: AppHandle) -> AppResult<usize> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    let Some(account) = active_account(&conn)? else {
+        return Ok(0);
+    };
+    let settings = Settings::load(&conn)?;
+    let awarded = crate::local_git::poll(&conn, &account, crate::now_ts(), &settings)?;
+    drop(conn);
+    if awarded > 0 {
+        notify(&app);
+    }
+    Ok(awarded)
+}
+
+#[tauri::command]
 pub fn collect_seasonal(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1488,7 +1570,11 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
             let now = crate::now_ts();
             let applied = crate::agent_events::poll(&conn, &account, &data_dir, now)?;
             let expired = crate::agent_events::expire(&conn, &account, now)?;
-            if applied > 0 || expired > 0 {
+            // Local Git polling is read-only and returns immediately when no
+            // repository is registered.
+            let settings = Settings::load(&conn)?;
+            let awarded = crate::local_git::poll(&conn, &account, now, &settings)?;
+            if applied > 0 || expired > 0 || awarded > 0 {
                 drop(conn);
                 notify(app);
                 notify_pending(app, &state);

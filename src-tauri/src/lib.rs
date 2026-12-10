@@ -11,6 +11,7 @@ mod evolutions;
 mod game;
 mod github;
 mod kinds;
+mod local_git;
 mod notifications;
 mod panel;
 mod quests;
@@ -109,6 +110,12 @@ pub fn run() {
             commands::growth_history,
             commands::set_backfill_days,
             commands::backfill_history,
+            commands::local_repos,
+            commands::add_local_repo,
+            commands::remove_local_repo,
+            commands::set_local_repo_enabled,
+            commands::set_local_repo_repository,
+            commands::poll_local_repos,
             commands::save_village_image,
             commands::claim_daily_bonus,
             commands::claim_quest,
