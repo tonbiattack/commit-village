@@ -1660,3 +1660,16 @@ label.toggle input:checked::after {
   color: var(--text);
 }
 .public-house.is-private { color: var(--muted); border-style: dashed; }
+
+.perf-chip {
+  position: fixed;
+  left: 10px;
+  bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(10, 14, 20, 0.55);
+  color: #9fd8ff;
+  font: 10px/1.6 'Segoe UI', sans-serif;
+  pointer-events: none;
+  z-index: 30;
+}

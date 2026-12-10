@@ -24,6 +24,7 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 村人たちの家や風車、噴水が増えていきます。
 
 - **開発の積み重ねが村になる** — コミットだけでなく、マージされた PR、完了した Issue、リリースもゴールドになります
+- **見た目でわかる成長** — Lv1〜2 は小屋、Lv3〜5 は二階家、Lv6〜8 は塔屋、Lv9 以上は城。レベルに応じて窓・旗・夜の灯りが増え、レベルアップ時は家が跳ねて光ります
 - **作業を邪魔しない** — ボーダーレスの細いストリップ。クリックを透過でき、必要なときだけパネルを開きます
 - **公開範囲を選べる** — 公開リポジトリのみ／プライベートも含む。ローカルに保存する情報は最小限です
 
@@ -183,6 +184,12 @@ Commit Village は **読み取りだけ** で動きます。書き込み権限�
 
 ![実績と進捗](docs/screenshots/achievements.png)
 
+成長段階の比較（上: 昼、下: 夜）。Lv1〜10 を同じ画角で並べています。
+
+![成長段階（昼）](docs/screenshots/house-tiers-day.png)
+
+![成長段階（夜）](docs/screenshots/house-tiers-night.png)
+
 ## 開発
 
 ### 必要なもの
@@ -200,6 +207,7 @@ pnpm tauri dev      # Tauri アプリとして起動（推奨）
 pnpm build          # TypeScript 型チェック + フロントエンドビルド
 pnpm test           # Vitest
 pnpm tauri build    # インストーラーの作成
+pnpm exec vite --open /growth.html  # 家の成長段階を並べた確認用シート（?phase=night で夜）
 ```
 
 Rust 側のテスト:
@@ -306,6 +314,8 @@ AI エージェントの村人表示までを実装しました。
 ## ライセンス
 
 [MIT](LICENSE) — Copyright (c) 2026 tonbiattack
+
+建物・村人・背景・エフェクトはすべて PixiJS の図形描画で生成しており、外部の画像素材やフォントファイルは同梱していません。文字は OS のシステムフォント（Segoe UI / Yu Gothic UI など）を使用します。
 
 
 
