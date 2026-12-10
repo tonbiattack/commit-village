@@ -171,6 +171,7 @@ pub struct PublicSettings {
     pub notify_daily_bonus: bool,
     pub notify_level_up: bool,
     pub notify_quest_ready: bool,
+    pub notification_preset: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -562,6 +563,11 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         notify_daily_bonus: notify_enabled(settings, "notify_daily_bonus"),
         notify_level_up: notify_enabled(settings, "notify_level_up"),
         notify_quest_ready: notify_enabled(settings, "notify_quest_ready"),
+        notification_preset: match settings.raw("notification_preset") {
+            "important" => "important".into(),
+            "off" => "off".into(),
+            _ => "aggregate".into(),
+        },
     }
 }
 

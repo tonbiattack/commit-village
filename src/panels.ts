@@ -566,11 +566,30 @@ export class Panel {
 
     // Notifications --------------------------------------------------------
     const notifyCard = h("section", { class: "card" }, h("h3", {}, "通知"));
+    const presetField = h("div", { class: "scenery-field" }, h("span", { class: "scenery-label" }, "通知の量"));
+    const presetGroup = h("div", { class: "preset-row" });
+    const notificationPresets: [string, string, string][] = [
+      ["aggregate", "まとめて", "同じタイミングの通知を1件にまとめます。"],
+      ["important", "重要のみ", "レベルアップだけを通知します。"],
+      ["off", "オフ", "デスクトップ通知を表示しません。"],
+    ];
+    for (const [id, label] of notificationPresets) {
+      const active = state.settings.notificationPreset === id;
+      presetGroup.append(
+        button(label, () => void this.updateSetting("notification_preset", id), active ? "preset active" : "preset"),
+      );
+    }
+    presetField.append(presetGroup);
     notifyCard.append(
+      presetField,
+      h(
+        "p",
+        { class: "hint" },
+        "「まとめて」は複数の通知を1件にまとめます。「重要のみ」はレベルアップだけ、「オフ」は通知しません。下の個別設定と組み合わせて使います。",
+      ),
       checkbox("デイリーボーナス", state.settings.notifyDailyBonus, (checked) => void this.updateSetting("notify_daily_bonus", checked)),
       checkbox("レベルアップ", state.settings.notifyLevelUp, (checked) => void this.updateSetting("notify_level_up", checked)),
       checkbox("クエスト達成", state.settings.notifyQuestReady, (checked) => void this.updateSetting("notify_quest_ready", checked)),
-      h("p", { class: "hint" }, "Windows の通知として表示されます。集中したいときは個別にオフにできます。"),
     );
     sections.push(notifyCard);
 

@@ -1412,7 +1412,7 @@ pub fn claim_daily_bonus(app: AppHandle) -> AppResult<DailyBonus> {
         let enabled = {
             let conn = lock(&state.db);
             Settings::load(&conn)
-                .map(|settings| settings.raw("notify_daily_bonus") != "false")
+                .map(|settings| crate::notifications::daily_enabled(&settings))
                 .unwrap_or(true)
         };
         if enabled {

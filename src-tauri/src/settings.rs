@@ -57,6 +57,7 @@ impl Settings {
         "notify_daily_bonus",
         "notify_level_up",
         "notify_quest_ready",
+        "notification_preset",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not
@@ -71,6 +72,10 @@ impl Settings {
             "max_repos_per_run" => clamp_int(value, 1, 200)?.to_string(),
             "max_pr_commits" => clamp_int(value, 0, 50)?.to_string(),
             "window_height" => clamp_int(value, 160, 760)?.to_string(),
+            "notification_preset" => match value {
+                "aggregate" | "important" | "off" => value.to_string(),
+                _ => return Ok(false),
+            },
             "balance_preset" => match value {
                 "standard" | "heavy" => value.to_string(),
                 _ => return Ok(false),
