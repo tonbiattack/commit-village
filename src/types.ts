@@ -203,6 +203,24 @@ export interface Snapshot {
 export type AgentStatus = "working" | "idle" | "resting";
 
 /** A named villager the user registered. Never inferred from commit data. */
+export interface PublicHouse {
+  name: string;
+  level: number;
+  commits: number;
+  kind: string;
+  private: boolean;
+}
+
+export interface PublicSnapshot {
+  version: number;
+  generatedAt: number;
+  who: string;
+  season: string;
+  gold: number;
+  totals: { commits: number; buildings: number; levels: number; prMerges: number };
+  houses: PublicHouse[];
+}
+
 export interface Agent {
   id: number;
   name: string;

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Commit Village — 公開用ビューア</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1218;
+        --panel: #171b24;
+        --border: #2a3140;
+        --text: #e8ecf4;
+        --muted: #8f9bb3;
+        --gold: #ffd479;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 32px 20px 64px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI", "Yu Gothic UI", sans-serif;
+      }
+      main { max-width: 980px; margin: 0 auto; }
+      header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 22px; letter-spacing: 0.01em; }
+      .stage { color: var(--gold); font-size: 13px; }
+      .muted { color: var(--muted); font-size: 13px; }
+      .picker {
+        margin: 20px 0;
+        padding: 16px;
+        border: 1px dashed var(--border);
+        border-radius: 12px;
+        background: var(--panel);
+        font-size: 13px;
+      }
+      .totals { display: flex; gap: 20px; flex-wrap: wrap; margin: 20px 0 24px; }
+      .total strong { display: block; font-size: 20px; color: var(--gold); }
+      .village {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 10px;
+        padding: 18px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: linear-gradient(180deg, #10151f 0%, #1a2230 60%, #151b26 100%);
+      }
+      .house {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel);
+        padding: 10px 12px;
+        min-height: 78px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .house .name { font-size: 12px; line-height: 1.35; word-break: break-word; }
+      .house .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+      .house.is-private { border-style: dashed; opacity: 0.72; }
+      .roof { height: 4px; border-radius: 4px; margin: -10px -12px 8px; }
+      .empty { color: var(--muted); font-size: 13px; padding: 18px; text-align: center; }
+      footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Commit Village</h1>
+        <span class="stage" id="stage"></span>
+        <span class="muted" id="who"></span>
+      </header>
+      <p class="muted" id="season"></p>
+
+      <div class="picker">
+        <label>公開用スナップショット(JSON)を選ぶ: <input type="file" id="file" accept="application/json,.json" /></label>
+        <p class="muted">
+          このページはファイルをブラウザ内で読むだけで、どこにも送信しません。非公開リポジトリは「非公開リポジトリ」として表示されます。
+        </p>
+      </div>
+
+      <div class="totals" id="totals"></div>
+      <div class="village" id="village"><p class="empty">JSON を読み込むと村が表示されます。</p></div>
+
+      <footer>
+        生成: <span id="generated"></span> · <a href="https://github.com/tonbiattack/commit-village" style="color: var(--muted)">commit-village</a>
+      </footer>
+    </main>
+    <script>
+      const STAGES = [
+        { label: "集落", minCommits: 0 },
+        { label: "村", minCommits: 100 },
+        { label: "町", minCommits: 1000 },
+        { label: "都市", minCommits: 5000 },
+      ];
+      const COLORS = ["#6b8f71", "#7b8fb5", "#b58f6b", "#8f7bb5", "#b56b7b", "#6bb5a6", "#c2a35a", "#7ba3b5"];
+
+      const $ = (id) => document.getElementById(id);
+
+      function stageFor(commits) {
+        let stage = STAGES[0];
+        for (const s of STAGES) if (commits >= s.minCommits) stage = s;
+        return stage;
+      }
+
+      function render(data) {
+        const totals = data.totals ?? { commits: 0, buildings: 0, levels: 0, prMerges: 0 };
+        $("stage").textContent = stageFor(totals.commits).label;
+        $("who").textContent = data.who ?? "";
+        $("season").textContent = data.season ? `季節: ${data.season}` : "季節: 不明";
+        $("generated").textContent = data.generatedAt
+          ? new Date(data.generatedAt * 1000).toLocaleString("ja-JP")
+          : "不明";
+
+        $("totals").replaceChildren(
+          ...[
+            ["建物", totals.buildings],
+            ["累計コミット", totals.commits.toLocaleString("ja-JP")],
+            ["レベル合計", totals.levels],
+            ["マージされたPR", totals.prMerges],
+            ["ゴールド", `${Math.round(data.gold ?? 0).toLocaleString("ja-JP")}G`],
+          ].map(([label, value]) => {
+            const box = document.createElement("div");
+            box.className = "total";
+            box.innerHTML = `<strong>${value}</strong><span class="muted">${label}</span>`;
+            return box;
+          }),
+        );
+
+        const houses = data.houses ?? [];
+        if (!houses.length) {
+          const empty = document.createElement("p");
+          empty.className = "empty";
+          empty.textContent = "まだ建物がありません。";
+          $("village").replaceChildren(empty);
+          return;
+        }
+
+        $("village").replaceChildren(
+          ...houses.map((house, index) => {
+            const card = document.createElement("article");
+            card.className = `house${house.private ? " is-private" : ""}`;
+            const roof = document.createElement("div");
+            roof.className = "roof";
+            roof.style.background = COLORS[index % COLORS.length];
+            const name = document.createElement("div");
+            name.className = "name";
+            name.textContent = house.name;
+            const meta = document.createElement("div");
+            meta.className = "meta";
+            meta.innerHTML = `<span>Lv${house.level}</span><span>${house.commits.toLocaleString("ja-JP")} commits</span>`;
+            card.append(roof, name, meta);
+            return card;
+          }),
+        );
+      }
+
+      $("file").addEventListener("change", async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        try {
+          render(JSON.parse(await file.text()));
+        } catch (error) {
+          alert(`JSON を読めませんでした: ${error}`);
+        }
+      });
+    </script>
+  </body>
+</html>

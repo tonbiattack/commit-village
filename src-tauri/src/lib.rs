@@ -20,6 +20,7 @@ mod localscan;
 mod notifications;
 mod panel;
 mod prs;
+mod public_view;
 mod quests;
 mod rare;
 mod seasons;
@@ -116,6 +117,8 @@ pub fn run() {
             commands::set_active_village,
             commands::set_village_repositories,
             commands::growth_history,
+            commands::public_snapshot,
+            commands::save_public_snapshot,
             commands::set_backfill_days,
             commands::backfill_history,
             commands::local_repos,
