@@ -6,6 +6,7 @@ import { commitsToNext, stageFor } from "./stage";
 import { formatGold, formatRate, relativeTime } from "./format";
 import { frameState } from "./history";
 import { Panel } from "./panels";
+import { postcardText, shareCaption, type ShareSummary } from "./share";
 import { Sfx } from "./sound";
 import type { Building, Snapshot, SyncReport, VillageState } from "./types";
 import { VillageRenderer } from "./village";
@@ -348,39 +349,83 @@ async function playTimelapse(): Promise<void> {
   }
 }
 
+function shareSummary(): ShareSummary | null {
+  if (!state) return null;
+  return {
+    login: state.account?.login ?? null,
+    demo: state.demo,
+    buildingCount: state.buildings.length,
+    gold: state.wallet.gold,
+    totalCommits: state.prestige.totalCommits,
+    rareCount: state.rare.length,
+    seasonLabel: state.seasonal?.label ?? "",
+  };
+}
+
 async function saveVillageImage(): Promise<void> {
   if (!state) return;
+  const summary = shareSummary();
   const canvas = renderer.snapshotCanvas();
-  if (!canvas) {
+  if (!summary || !canvas) {
     showToast("描画の準備ができていません", "error");
     return;
   }
   try {
     const dpr = window.devicePixelRatio || 1;
-    const header = Math.round(82 * dpr);
+    const header = Math.round(118 * dpr);
     const out = document.createElement("canvas");
     out.width = canvas.width;
     out.height = canvas.height + header;
     const ctx = out.getContext("2d");
     if (!ctx) return;
+    const text = postcardText(summary, new Date());
     ctx.fillStyle = "#0f1720";
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(canvas, 0, header);
+    ctx.fillStyle = "#e0b34c";
+    ctx.font = `700 ${Math.round(11 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
+    ctx.fillText("COMMIT VILLAGE", 24 * dpr, 26 * dpr);
     ctx.fillStyle = "#f6f1e7";
-    ctx.font = `600 ${Math.round(22 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
-    ctx.fillText("Commit Village", 24 * dpr, 34 * dpr);
+    ctx.font = `600 ${Math.round(21 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
+    ctx.fillText(text.title, 24 * dpr, 56 * dpr);
     ctx.fillStyle = "#9fb0c0";
     ctx.font = `${Math.round(13 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
-    const who = state.account ? `@${state.account.login}` : "デモ";
-    ctx.fillText(
-      `${who} · 建物 ${state.buildings.length}棟 · ${formatGold(state.wallet.gold)} G · ${new Date().toLocaleDateString("ja-JP")}`,
-      24 * dpr,
-      58 * dpr,
-    );
+    ctx.fillText(text.subtitle, 24 * dpr, 80 * dpr);
+    ctx.font = `${Math.round(12 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
+    ctx.fillText(text.facts, 24 * dpr, 102 * dpr);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#6f8395";
+    ctx.font = `${Math.round(11 * dpr)}px "Segoe UI", "Yu Gothic UI", sans-serif`;
+    ctx.fillText("github.com/tonbiattack/commit-village", out.width - 24 * dpr, 102 * dpr);
+    ctx.fillStyle = "#e0b34c";
+    ctx.fillRect(0, header - Math.round(2 * dpr), out.width, Math.round(2 * dpr));
     const path = await api.saveVillageImage(out.toDataURL("image/png"));
-    showToast(`画像を保存しました: ${path}`);
+    showToast(`絵葉書を保存しました: ${path}`);
   } catch (error) {
     showToast(api.errorMessage(error), "error");
+  }
+}
+
+async function copyCaption(): Promise<void> {
+  const summary = shareSummary();
+  if (!summary) return;
+  const text = shareCaption(summary);
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    showToast("共有用の説明文をコピーしました");
+  } catch (error) {
+    showToast(`コピーできませんでした: ${api.errorMessage(error)}`, "error");
   }
 }
 
@@ -500,6 +545,7 @@ window.addEventListener("keydown", (event) => {
 
 window.addEventListener("cv:timelapse", () => void playTimelapse());
 window.addEventListener("cv:save-image", () => void saveVillageImage());
+window.addEventListener("cv:copy-caption", () => void copyCaption());
 
 void boot();
 
