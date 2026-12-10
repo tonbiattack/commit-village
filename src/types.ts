@@ -133,6 +133,9 @@ export interface PublicSettings {
   notifyLevelUp: boolean;
   notifyQuestReady: boolean;
   notificationPreset: "aggregate" | "important" | "off";
+  backupEnabled: boolean;
+  backupDir: string;
+  backupLastDate: string;
 }
 
 export interface Decoration {

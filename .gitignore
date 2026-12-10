@@ -10,3 +10,4 @@ live-data/
 .DS_Store
 Thumbs.db
 docs/screenshots/*.tmp.png
+.backup-data/
