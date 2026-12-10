@@ -50,6 +50,17 @@ pub struct BuildingView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LocalRepoView {
+    pub path: String,
+    pub full_name: String,
+    pub remote: String,
+    /// Matched repository id, or -1 when this account does not track it yet.
+    pub repository_id: i64,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PrLinkView {
     pub number: i64,
     pub url: String,

@@ -541,6 +541,57 @@ export class Panel {
           );
         }
       }
+      const scanResults = h("div", { class: "repo-list" });
+      const scanButton = button("ローカルのリポジトリを探す", async () => {
+        scanResults.replaceChildren(h("p", { class: "muted" }, "スキャン中..."));
+        await this.run(async () => {
+          const found = await api.scanLocalRepositories();
+          const chosen = new Set((this.repos ?? []).filter((repo) => repo.selected).map((repo) => repo.id));
+          scanResults.replaceChildren();
+          if (found.length === 0) {
+            scanResults.append(h("p", { class: "muted" }, "GitHub のリモートがあるフォルダは見つかりませんでした。"));
+            return;
+          }
+          for (const local of found) {
+            const status = local.repositoryId < 0
+              ? h("span", { class: "muted" }, "未追跡")
+              : h("span", { class: "muted" }, local.selected ? "追加済み" : "未選択");
+            const add = h("button", { class: "button", type: "button" }, "追加");
+            add.disabled = local.repositoryId < 0 || local.selected;
+            add.addEventListener("click", () => {
+              void this.run(async () => {
+                chosen.add(local.repositoryId);
+                await api.setRepositorySelection(Array.from(chosen));
+                add.disabled = true;
+                add.textContent = "追加済み";
+                this.hooks.toast(`${local.fullName} を追加しました`);
+                await this.hooks.refresh();
+              });
+            });
+            scanResults.append(
+              h(
+                "div",
+                { class: "repo-row" },
+                h("span", { class: "repo-name" }, local.fullName),
+                h("span", { class: "repo-lang", title: local.path }, local.path),
+                status,
+                add,
+              ),
+            );
+          }
+        });
+      });
+      repoCard.append(
+        h("h4", {}, "ローカルのフォルダから探す"),
+        h(
+          "p",
+          { class: "muted" },
+          "GitHub のリモートが設定された Git フォルダを探して、追跡対象に追加できます（読み取りのみ）。",
+        ),
+        h("div", { class: "row" }, scanButton),
+        scanResults,
+      );
+
       sections.push(repoCard);
     }
 

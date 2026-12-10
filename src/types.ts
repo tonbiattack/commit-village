@@ -44,6 +44,15 @@ export interface Building {
   recentPrs?: PrLink[];
 }
 
+export interface LocalGitRepo {
+  path: string;
+  fullName: string;
+  remote: string;
+  /** -1 when the repository is not tracked by this account yet. */
+  repositoryId: number;
+  selected: boolean;
+}
+
 export interface PrLink {
   number: number;
   url: string;

@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import type {
   Account,
+  LocalGitRepo,
   AgentTool,
   AgentToolPreview,
   AgentToolTest,
@@ -37,6 +38,7 @@ export const updateSettings = (patch: Partial<PublicSettings>) =>
   invoke<VillageState>('update_settings', { patch });
 export const backupNow = () => invoke<string | null>('backup_now');
 export const exportCommitsCsv = () => invoke<string>('export_commits_csv');
+export const scanLocalRepositories = () => invoke<LocalGitRepo[]>('scan_local_repositories');
 export const setDemoMode = (enabled: boolean) =>
   invoke<void>('set_demo_mode', { enabled });
 export const upgradeFacility = (id: string) => invoke<VillageState>('upgrade_facility', { id });
@@ -182,6 +184,7 @@ export const api = {
   updateSettings,
   backupNow,
   exportCommitsCsv,
+  scanLocalRepositories,
   openExternal,
   setDemoMode,
   buyDecoration,
