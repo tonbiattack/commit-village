@@ -13,6 +13,7 @@ import type {
   PublicSettings,
   RepoOption,
   SetupStatus,
+  PublicSnapshot,
   Snapshot,
   SyncReport,
   TokenReport,
@@ -96,6 +97,8 @@ export const adoptNewRepositories = (ids: number[]) =>
   invoke<VillageState>('adopt_new_repositories', { ids });
 export const growthHistory = (days?: number) =>
   invoke<Snapshot[]>('growth_history', { days: days ?? null });
+export const publicSnapshot = () => invoke<PublicSnapshot>('public_snapshot');
+export const savePublicSnapshot = () => invoke<string>('save_public_snapshot');
 export const saveVillageImage = (dataBase64: string) =>
   invoke<string>('save_village_image', { dataBase64 });
 export const publicSettings = () => invoke<PublicSettings>('public_settings');
@@ -172,6 +175,8 @@ export const api = {
   revertAgentTool,
   testAgentTool,
   growthHistory,
+  publicSnapshot,
+  savePublicSnapshot,
   saveVillageImage,
   clearToken,
   switchAccount,

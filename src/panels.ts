@@ -1211,6 +1211,7 @@ export class Panel {
     agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addRepo, add));
     sections.push(agentsCard);
     sections.push(this.agentStatsCard(state));
+    sections.push(this.publicCard());
     sections.push(this.agentToolsCard(state));
 
     // Decorations ----------------------------------------------------------
@@ -1688,6 +1689,59 @@ export class Panel {
     );
 
     return h("div", { class: "stack" }, ...sections);
+  }
+
+  private publicCard(): HTMLElement {
+    const card = h("section", { class: "card" }, h("h3", {}, "公開用スナップショット"));
+    card.append(
+      h(
+        "p",
+        { class: "muted" },
+        "村のようすを公開用のJSONにできます。トークンやローカルパスは含みません。非公開リポジトリ名は「非公開リポジトリ」に置き換えます。",
+      ),
+    );
+    const preview = h(
+      "div",
+      { class: "public-preview" },
+      h("p", { class: "field-hint" }, "まだ読み込んでいません。"),
+    );
+    const load = h("button", { class: "ghost", type: "button" }, "プレビュー");
+    load.addEventListener("click", async () => {
+      try {
+        const snapshot = await api.publicSnapshot();
+        preview.replaceChildren(
+          h(
+            "p",
+            { class: "public-summary" },
+            `${snapshot.who}・${snapshot.season}・建物 ${snapshot.totals.buildings}・累計 ${snapshot.totals.commits.toLocaleString('ja-JP')}コミット・${formatGold(snapshot.gold)}G`,
+          ),
+        );
+        const list = h("div", { class: "public-houses" });
+        for (const house of snapshot.houses) {
+          list.append(
+            h(
+              "span",
+              { class: `public-house${house.private ? " is-private" : ""}` },
+              `${house.name} Lv${house.level}`,
+            ),
+          );
+        }
+        preview.append(list);
+      } catch (error) {
+        this.hooks.toast(`プレビューできませんでした: ${String(error)}`);
+      }
+    });
+    const save = h("button", { class: "primary", type: "button" }, "JSONを保存");
+    save.addEventListener("click", async () => {
+      try {
+        const path = await api.savePublicSnapshot();
+        this.hooks.toast(`スナップショットを保存しました: ${path}`);
+      } catch (error) {
+        this.hooks.toast(`保存できませんでした: ${String(error)}`);
+      }
+    });
+    card.append(h("div", { class: "share-actions" }, load, save), preview);
+    return card;
   }
 
   private agentStatsCard(state: VillageState): HTMLElement {

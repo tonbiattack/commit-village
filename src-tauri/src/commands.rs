@@ -1686,6 +1686,66 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
 
 /// Daily history for the growth chart and the timelapse preview.
 #[tauri::command]
+pub async fn public_snapshot(app: AppHandle) -> AppResult<crate::public_view::PublicSnapshot> {
+    blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        let (demo_mode, account) = {
+            let conn = lock(&state.db);
+            (is_demo(&conn)?, active_account(&conn)?)
+        };
+        let account = account.unwrap_or_else(|| "demo".to_string());
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            crate::public_view::build(conn, "demo", crate::now_ts())
+        } else {
+            let conn = lock(&state.db);
+            crate::public_view::build(&conn, &account, crate::now_ts())
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_public_snapshot(app: AppHandle) -> AppResult<String> {
+    blocking(app, move |app| {
+        let snapshot = {
+            let state = app.state::<AppState>();
+            let (demo_mode, account) = {
+                let conn = lock(&state.db);
+                (is_demo(&conn)?, active_account(&conn)?)
+            };
+            if demo_mode {
+                ensure_demo_connection(&state)?;
+                let guard = lock(&state.demo);
+                let conn = guard.as_ref().expect("demo connection");
+                crate::public_view::build(conn, "demo", crate::now_ts())?
+            } else {
+                let account = account.unwrap_or_else(|| "demo".to_string());
+                crate::public_view::build(&lock(&state.db), &account, crate::now_ts())?
+            }
+        };
+        let json = serde_json::to_string_pretty(&snapshot).map_err(|error| {
+            crate::error::AppError::msg(format!("スナップショットを作成できませんでした: {error}"))
+        })?;
+        for dir in image_dirs() {
+            if std::fs::create_dir_all(&dir).is_err() {
+                continue;
+            }
+            let path = dir.join("village-public.json");
+            if std::fs::write(&path, &json).is_ok() {
+                return Ok(path.display().to_string());
+            }
+        }
+        Err(crate::error::AppError::msg(
+            "スナップショットを保存できませんでした",
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn growth_history(
     app: AppHandle,
     days: Option<u32>,

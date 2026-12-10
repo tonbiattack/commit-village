@@ -1647,3 +1647,16 @@ label.toggle input:checked::after {
   background: linear-gradient(180deg, var(--good), #3f7d5a);
   opacity: 0.85;
 }
+
+/* Public snapshot ------------------------------------------------------ */
+.public-preview { margin-top: 8px; }
+.public-summary { margin: 0 0 6px; color: var(--muted); }
+.public-houses { display: flex; flex-wrap: wrap; gap: 6px; }
+.public-house {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.public-house.is-private { color: var(--muted); border-style: dashed; }
