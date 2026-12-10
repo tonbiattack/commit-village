@@ -1,0 +1,122 @@
+# AI エージェント連携
+
+Commit Village は、AI コーディングエージェントの「作業中 / 待機 / 休憩」を村人として表示できます。
+このフォルダには、そのための小さなアダプター（連携スクリプト）が入っています。
+
+## 仕組み
+
+```
+エージェント (Claude Code / DSH / OpenCode ...)
+        │  フック or プラグイン
+        ▼
+integrations/agent-event.ps1  ── 1 行の JSON を追記 ──▶  %APPDATA%\dev.tonbiattack.commit-village\agent-events.jsonl
+                                                              │  アプリが約 2 秒ごとに読む
+                                                              ▼
+                                                        村人として表示・保存
+```
+
+- イベントは**ローカルのファイルに 1 行ずつ追記するだけ**です。ネットワーク送信もトークンも不要です。
+- アプリは読んだファイルを削除します。書き込みは追記なので、同時に複数のエージェントが書いても行が混ざりません。
+- 同じ `agent` + セッションのイベントは同じ村人を更新します（`id` で重複を排除）。
+- `working` のまま 15 分イベントが来ない村人は、自動的に `idle` に戻ります。
+
+## イベント形式
+
+```json
+{"id":"Claude Code::s-123::working::1765000000::ab12cd34","agent":"Claude Code","status":"working","repository":"owner/repo","at":1765000000}
+```
+
+| フィールド | 必須 | 内容 |
+| --- | --- | --- |
+| `id` | はい | イベントの一意な ID。重複排除に使う |
+| `agent` | はい | 村人として表示する名前（例: `Claude Code`, `DSH`, `OpenCode`） |
+| `status` | はい | `working` / `idle` / `resting` |
+| `repository` | いいえ | `owner/repo`。一致する建物のそばに村人が現れる。省略時は村の中央 |
+| `at` | いいえ | Unix 秒。省略時はアプリの現在時刻 |
+
+## 使い方
+
+### 1. 汎用（どのツールからでも）
+
+```powershell
+# 作業開始
+pwsh -NoProfile -File integrations/agent-event.ps1 -Agent "MyBot" -Status working -Repository "owner/repo"
+
+# 待機・休憩
+pwsh -NoProfile -File integrations/agent-event.ps1 -Agent "MyBot" -Status idle
+```
+
+`-Status` は `working` / `idle` / `resting` のみです。`-SessionId` を分けると並列セッションを別の村人として扱えます。
+
+### 2. Claude Code（フック）
+
+`.claude/settings.json`（または `~/.claude/settings.json`）の `hooks` に
+[`dsh/hooks.json`](dsh/hooks.json) の内容をマージしてください。
+`$CLAUDE_PROJECT_DIR` が使えない環境では、`integrations/hook-bridge.ps1` の絶対パスに置き換えます。
+
+`hook-bridge.ps1` は stdin の JSON から `session_id` と `cwd` だけを読み、
+`cwd` の `origin` リモートから `owner/repo` を判定します。ペイロード全体は保存しません。
+
+| フック | 状態 |
+| --- | --- |
+| `SessionStart` / `UserPromptSubmit` / `PreToolUse` / `PostToolUse` | `working` |
+| `Stop` / `SubagentStop` / `Notification` | `idle` |
+| `SessionEnd` | `resting` |
+
+### 3. DeepSeek Harness（DSH）
+
+DSH は Claude Code 互換のフックを**プラグイン**で提供しています（`dsh-hooks-claude-code`）。
+このリポジトリには同梱していないため、次のどちらかが必要です。
+
+- そのプラグインを有効にし、`hooks.json` に上の Claude Code 用の設定を書く（推奨）
+- プラグインが無い場合は、DSH のターン開始・終了に合わせて `agent-event.ps1` を呼ぶラッパーを自分で用意する
+
+**プラグイン無しでは DSH のフックは発火しません。** その場合は「自動連携できない」という制約を
+理解したうえで、手動またはラッパー経由で使ってください。
+
+### 4. OpenCode（プラグイン）
+
+[`opencode/commit-village.js`](opencode/commit-village.js) を OpenCode のプラグインフォルダにコピーします。
+
+```powershell
+Copy-Item integrations\opencode\commit-village.js "$env:USERPROFILE\.config\opencode\plugin\commit-village.js"
+```
+
+OpenCode を再起動すると、`session.created` / `tool.execute.before` で `working`、
+`session.idle` で `idle`、`session.error` / `session.deleted` で `resting` を送ります。
+リポジトリはカレントディレクトリの `origin` から判定します。
+
+### 5. その他のツール
+
+Copilot CLI・Cursor・Aider などは汎用の `agent-event.ps1` を呼ぶだけで連携できます。
+フック機構が無いツールは、シェルのプロンプト表示時（`PROMPT_COMMAND` など）に
+`agent-event.ps1` を呼ぶのが簡単です。
+
+## 並列セッション・異常終了・重複
+
+- **並列**: `-SessionId`（Claude Code / DSH は自動で `session_id`）ごとに別の村人になります。
+- **異常終了**: 終了フックが来なかった場合、`working` は 15 分で `idle` に戻ります。
+  即座に `resting` にしたい場合は、ラッパーの `finally` で `resting` を送ってください。
+- **重複**: 同じ `id` のイベントは 1 回だけ適用されます。再送しても二重になりません。
+- **上限**: 1 回のポーリングで適用するのは最新 500 件までです。大量に書きすぎないでください。
+
+## セキュリティ
+
+- 書き込み先はローカルの `%APPDATA%\dev.tonbiattack.commit-village\agent-events.jsonl` のみです。
+- フックのペイロードから使うのは `session_id` / `cwd` / フック名だけです。プロンプトや会話は保存しません。
+- `repository` は `cwd` の `git remote get-url origin` から作ります。リモート URL に認証情報が含まれていても、
+  `owner/repo` 以外は捨てます。
+
+## テスト
+
+```powershell
+node --test integrations/opencode/commit-village.test.mjs   # OpenCode プラグイン
+pwsh -File integrations/tests/adapters.ps1                  # PowerShell アダプター
+```
+
+## 制約
+
+- 対応するのは「状態の通知」だけです。会話内容やトークン数は扱いません。
+- DSH はフックプラグインが無いと自動連携できません（上記）。
+- イベントファイルを直接編集する場合、1 行 1 JSON・UTF-8（BOM 無し）を守ってください。
+- アプリが起動していない間のイベントは、次回起動時にまとめて処理されます（最新 500 件）。
