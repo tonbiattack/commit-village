@@ -23,8 +23,8 @@ export function openPlotCount(buildings: readonly PlotBuilding[]): number {
   return Math.min(MAX_OPEN_PLOTS, Math.max(0, languages.size - 1));
 }
 
-export function totalPlotCount(buildings: readonly PlotBuilding[]): number {
-  return BASE_PLOTS + openPlotCount(buildings);
+export function totalPlotCount(buildings: readonly PlotBuilding[], purchased = 0): number {
+  return BASE_PLOTS + openPlotCount(buildings) + Math.max(0, purchased);
 }
 
 /** Total pixel width of `count` plots including the gaps between them. */

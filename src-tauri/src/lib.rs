@@ -96,6 +96,7 @@ pub fn run() {
             commands::remove_agent,
             commands::prestige,
             commands::upgrade_facility,
+            commands::buy_land,
             commands::create_village,
             commands::rename_village,
             commands::delete_village,

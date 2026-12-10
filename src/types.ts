@@ -175,6 +175,13 @@ export interface Agent {
   lastEventAt: number;
 }
 
+/** Extra plots bought with gold. */
+export interface Land {
+  plots: number;
+  max: number;
+  nextCost: number | null;
+}
+
 export interface Facility {
   id: string;
   name: string;
@@ -270,6 +277,7 @@ export interface VillageState {
   villageRepositories: VillageRepo[];
   backfill: Backfill | null;
   backfillDays: number;
+  land: Land;
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];

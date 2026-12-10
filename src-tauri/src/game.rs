@@ -542,6 +542,57 @@ pub fn buy_decoration(conn: &Connection, account_id: &str, id: &str, now: i64) -
     Ok(gold - def.cost)
 }
 
+/// Long-term gold sink: extra plots beside the village. The cost grows 1.6x
+/// per plot so late-game gold has somewhere meaningful to go.
+pub const LAND_BASE_COST: i64 = 600;
+pub const LAND_MAX_PLOTS: i64 = 4;
+
+pub fn land_plots(conn: &Connection, account_id: &str) -> AppResult<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT plots FROM village_land WHERE account_id = ?1",
+            params![account_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+pub fn land_cost(plots: i64) -> i64 {
+    (LAND_BASE_COST as f64 * 1.6_f64.powi(plots.clamp(0, LAND_MAX_PLOTS) as i32)).round() as i64
+}
+
+pub fn buy_land(conn: &Connection, account_id: &str, now: i64) -> AppResult<i64> {
+    let plots = land_plots(conn, account_id)?;
+    if plots >= LAND_MAX_PLOTS {
+        return Err(AppError::msg("土地はこれ以上購入できません"));
+    }
+    let cost = land_cost(plots);
+    let gold: i64 = conn.query_row(
+        "SELECT gold FROM wallet WHERE account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    if gold < cost {
+        return Err(AppError::msg(format!(
+            "ゴールドが足りません（必要 {}G / 所持 {}G）",
+            cost, gold
+        )));
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE wallet SET gold = gold - ?1 WHERE account_id = ?2",
+        params![cost, account_id],
+    )?;
+    tx.execute(
+        "INSERT INTO village_land (account_id, plots, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(account_id) DO UPDATE SET plots = excluded.plots, updated_at = excluded.updated_at",
+        params![account_id, plots + 1, now],
+    )?;
+    tx.commit()?;
+    Ok(plots + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,5 +1075,36 @@ mod tests {
                 assert!(max_level >= 4, "1000/day should reach a high level");
             }
         }
+    }
+
+    #[test]
+    fn land_purchases_charge_gold_and_stop_at_the_cap() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        assert_eq!(land_cost(0), 600);
+        let err = buy_land(&conn, "octocat", 10).unwrap_err();
+        assert!(err.to_string().contains("ゴールド"), "{err}");
+        conn.execute(
+            "UPDATE wallet SET gold = 10000 WHERE account_id = 'octocat'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(buy_land(&conn, "octocat", 10).unwrap(), 1);
+        let gold: i64 = conn
+            .query_row(
+                "SELECT gold FROM wallet WHERE account_id = 'octocat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gold, 9400);
+        assert_eq!(land_plots(&conn, "octocat").unwrap(), 1);
+        assert_eq!(land_cost(1), 960);
+        for _ in 1..LAND_MAX_PLOTS {
+            buy_land(&conn, "octocat", 10).unwrap();
+        }
+        assert_eq!(land_plots(&conn, "octocat").unwrap(), LAND_MAX_PLOTS);
+        let err = buy_land(&conn, "octocat", 10).unwrap_err();
+        assert!(err.to_string().contains("これ以上"), "{err}");
     }
 }

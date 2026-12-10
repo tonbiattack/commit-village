@@ -773,6 +773,17 @@ pub fn upgrade_facility(app: AppHandle, id: String) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
+/// Buys one extra plot beside the village with gold.
+#[tauri::command]
+pub fn buy_land(app: AppHandle) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::game::buy_land(conn, account, crate::now_ts()).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 #[tauri::command]
 pub fn prestige(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();

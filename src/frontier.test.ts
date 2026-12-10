@@ -29,6 +29,11 @@ describe('frontier', () => {
     expect(totalPlotCount(build(['Rust', 'Go', 'C']))).toBe(BASE_PLOTS + 2);
   });
 
+  it('adds purchased land to the plot count', () => {
+    expect(totalPlotCount(build([]), 2)).toBe(BASE_PLOTS + 2);
+    expect(totalPlotCount(build(['Rust', 'Go']), 4)).toBe(BASE_PLOTS + 5);
+  });
+
   it('computes the span without a trailing gap', () => {
     expect(plotSpan(0)).toBe(0);
     expect(plotSpan(2)).toBe(2 * 72 + 18);
