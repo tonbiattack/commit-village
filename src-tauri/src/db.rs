@@ -52,7 +52,19 @@ CREATE TABLE IF NOT EXISTS building_evolution (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_V17: &str = r#"
+CREATE TABLE IF NOT EXISTS seasonal_collectibles (
+    account_id   TEXT NOT NULL,
+    day          TEXT NOT NULL,
+    season       TEXT NOT NULL,
+    item_id      TEXT NOT NULL,
+    gold         INTEGER NOT NULL,
+    collected_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, day)
+);
+"#;
+
+pub const SCHEMA_VERSION: i64 = 17;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -380,6 +392,10 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
 
     if version < 16 {
         conn.execute_batch(SCHEMA_V16)?;
+    }
+
+    if version < 17 {
+        conn.execute_batch(SCHEMA_V17)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

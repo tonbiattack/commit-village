@@ -15,6 +15,7 @@ mod notifications;
 mod panel;
 mod quests;
 mod rare;
+mod seasons;
 mod secrets;
 mod settings;
 mod sync;
@@ -98,6 +99,7 @@ pub fn run() {
             commands::prestige,
             commands::upgrade_facility,
             commands::buy_land,
+            commands::collect_seasonal,
             commands::evolve_building,
             commands::create_village,
             commands::rename_village,

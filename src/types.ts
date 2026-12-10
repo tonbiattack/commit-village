@@ -270,6 +270,23 @@ export interface Quest {
   periodKey: string;
 }
 
+export interface SeasonalItem {
+  id: string;
+  name: string;
+  description: string;
+  count: number;
+  lastCollectedAt: number | null;
+  today: boolean;
+}
+
+export interface Seasonal {
+  season: string;
+  label: string;
+  todayItemId: string;
+  collectedToday: boolean;
+  items: SeasonalItem[];
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -294,6 +311,7 @@ export interface VillageState {
   backfill: Backfill | null;
   backfillDays: number;
   land: Land;
+  seasonal: Seasonal;
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
   newRepositories: NewRepo[];

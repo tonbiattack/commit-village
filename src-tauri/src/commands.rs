@@ -790,6 +790,23 @@ pub fn evolve_building(
     collect_state_inner(&state)
 }
 
+/// Collects today's seasonal harvest.
+#[tauri::command]
+pub fn collect_seasonal(app: AppHandle) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        let settings = crate::settings::Settings::load(conn)?;
+        let now = crate::now_ts();
+        let season = crate::seasons::current(settings.raw("season"), now);
+        let day = crate::views::local_day(now);
+        let item = crate::seasons::today_item(season, &day);
+        crate::game::collect_seasonal(conn, account, season, item.id, &day, now)?;
+        Ok(())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 #[tauri::command]
 pub fn buy_land(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();

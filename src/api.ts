@@ -36,6 +36,7 @@ export const setDemoMode = (enabled: boolean) =>
   invoke<void>('set_demo_mode', { enabled });
 export const upgradeFacility = (id: string) => invoke<VillageState>('upgrade_facility', { id });
 export const buyLand = () => invoke<VillageState>('buy_land');
+export const collectSeasonal = () => invoke<VillageState>('collect_seasonal');
 
 export const prestige = () => invoke<VillageState>('prestige');
 
@@ -125,6 +126,7 @@ export const api = {
   setBalancePreset,
   setBuildingKind,
   evolveBuilding,
+  collectSeasonal,
   movePlacement,
   resetPlacements,
   dismissNewRepositories,
