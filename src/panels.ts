@@ -11,6 +11,7 @@ import type {
   Decoration,
   RareVillager,
   RepoOption,
+  Quest,
   SetupStatus,
   VillageState,
 } from "./types";
@@ -1317,6 +1318,45 @@ export class Panel {
 
   // ------------------------------------------------------------------ stats
 
+  private questRow(quest: Quest): HTMLElement {
+    const ratio = Math.min(100, Math.round((quest.progress / Math.max(1, quest.target)) * 100));
+    const reached = quest.progress >= quest.target;
+    const action = quest.claimed
+      ? h("span", { class: "quest-done" }, "受取済み")
+      : button(
+          reached ? "受け取る" : "未達",
+          () => {
+            void (async () => {
+              try {
+                await api.claimQuest(quest.id);
+                this.hooks.toast(`${quest.title}: +${quest.reward} G`);
+                await this.hooks.refresh();
+              } catch (error) {
+                this.hooks.toast(api.errorMessage(error), "error");
+              }
+            })();
+          },
+          reached ? "button primary" : "button ghost",
+        );
+    return h(
+      "div",
+      { class: "quest-row" },
+      h(
+        "div",
+        { class: "quest-main" },
+        h(
+          "div",
+          { class: "quest-head" },
+          h("span", { class: "quest-title" }, quest.title),
+          h("span", { class: "quest-reward" }, `+${quest.reward} G`),
+        ),
+        h("div", { class: "quest-bar" }, h("div", { class: "quest-fill", style: `width:${ratio}%` })),
+        h("span", { class: "quest-progress" }, `${quest.progress} / ${quest.target}`),
+      ),
+      action,
+    );
+  }
+
   private renderStats(state: VillageState): HTMLElement {
     const stats = state.stats;
     const days = this.lastSevenDays(state);
@@ -1326,10 +1366,10 @@ export class Panel {
       chart.append(
         h(
           "div",
-          { class: "chart-col", title: `${day.label}: ${day.count} コミット` },
+          { class: "bar", title: `${day.label}: ${day.count} コミット` },
           h("span", { class: "chart-value" }, day.count > 0 ? String(day.count) : ""),
-          h("div", { class: "chart-bar", style: `height:${Math.max(4, pct(day.count, max))}%` }),
-          h("span", { class: "chart-label" }, day.label),
+          h("div", { class: "fill", style: `height:${Math.max(4, pct(day.count, max))}%` }),
+          h("span", { class: "day" }, day.label),
         ),
       );
     }
@@ -1357,6 +1397,28 @@ export class Panel {
           this.period("7日", stats.week),
           this.period("30日", stats.month),
           this.period("累計", stats.total),
+        ),
+      ),
+      h(
+        "section",
+        { class: "card quests-card" },
+        h("h3", {}, "クエスト"),
+        h(
+          "p",
+          { class: "muted" },
+          "実際の活動だけで進みます。期間をまたぐと進捗はリセットされ、報酬は期間ごとに一度だけ受け取れます。",
+        ),
+        h(
+          "div",
+          { class: "quest-group" },
+          h("h4", {}, "デイリー"),
+          ...state.quests.filter((quest) => quest.period === "daily").map((quest) => this.questRow(quest)),
+        ),
+        h(
+          "div",
+          { class: "quest-group" },
+          h("h4", {}, "ウィークリー"),
+          ...state.quests.filter((quest) => quest.period === "weekly").map((quest) => this.questRow(quest)),
         ),
       ),
       h(
