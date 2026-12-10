@@ -470,6 +470,31 @@ export interface LocalRepo {
   lastError: string | null;
 }
 
+/** One local trade post offer: spend expedition materials, gain gold. */
+export interface TradeOffer {
+  id: string;
+  material: string;
+  cost: number;
+  gold: number;
+  /** Trades left for this offer today. */
+  remaining: number;
+}
+
+/** A village welcomed from a pasted public snapshot. */
+export interface TradeVisitor {
+  who: string;
+  commits: number;
+  at: number;
+}
+
+/** Local trade post and visitor souvenirs. Purely local, no server. */
+export interface TradeState {
+  offers: TradeOffer[];
+  visitors: TradeVisitor[];
+  visitGold: number;
+  visitsRemaining: number;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -488,6 +513,7 @@ export interface VillageState {
   rare: RareVillager[];
   agents: Agent[];
   relations: VillagerRelation[];
+  trade: TradeState;
   agentStats: AgentStat[];
   quests: Quest[];
   prestige: Prestige;

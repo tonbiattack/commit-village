@@ -31,6 +31,7 @@ mod secrets;
 mod settings;
 mod stories;
 mod sync;
+mod trade;
 mod tray;
 mod views;
 mod villagers;
@@ -129,6 +130,8 @@ pub fn run() {
             commands::growth_history,
             commands::public_snapshot,
             commands::save_public_snapshot,
+            commands::trade_offer,
+            commands::visit_village,
             commands::set_backfill_days,
             commands::backfill_history,
             commands::local_repos,

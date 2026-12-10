@@ -78,6 +78,11 @@ export const setVillageSpecialization = (value: string) =>
 export const setVillageRepositories = (id: number, repositoryIds: number[]) =>
   invoke<VillageState>('set_village_repositories', { id, repositoryIds });
 
+/// Spends expedition materials at the local trade post.
+export const tradeOffer = (offer: string) => invoke<VillageState>('trade_offer', { offer });
+/// Welcomes a village from a pasted public snapshot (no network fetch).
+export const visitVillage = (json: string) => invoke<VillageState>('visit_village', { json });
+
 export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
 export const claimQuest = (id: string) => invoke<VillageState>('claim_quest', { id });
@@ -230,6 +235,8 @@ export const api = {
   setActiveVillage,
   setVillageSpecialization,
   setVillageRepositories,
+  tradeOffer,
+  visitVillage,
   publicSettings,
   activeAccount,
   showWindow,

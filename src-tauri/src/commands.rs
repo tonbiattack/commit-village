@@ -790,6 +790,36 @@ pub fn set_village_specialization(app: AppHandle, value: String) -> AppResult<Vi
     collect_state_inner(&state)
 }
 
+/// Exchanges expedition materials at the local trade post. Local-only; the
+/// demo sandbox has no economy of its own.
+#[tauri::command]
+pub fn trade_offer(app: AppHandle, offer: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    if is_demo(&lock(&state.db))? {
+        return Err(AppError::msg("デモ中は交易できません"));
+    }
+    with_active_connection(&state, |conn, account| {
+        crate::trade::trade(conn, account, &offer, crate::now_ts()).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+/// Welcomes a village from a public snapshot the user pasted. Never fetches
+/// anything; at most two different villages per local day.
+#[tauri::command]
+pub fn visit_village(app: AppHandle, json: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    if is_demo(&lock(&state.db))? {
+        return Err(AppError::msg("デモ中は旅人を迎えられません"));
+    }
+    with_active_connection(&state, |conn, account| {
+        crate::trade::visit(conn, account, &json, crate::now_ts()).map(|_| ())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 #[tauri::command]
 pub fn set_village_repositories(
     app: AppHandle,

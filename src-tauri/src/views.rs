@@ -432,6 +432,8 @@ pub struct VillageState {
     pub agents: Vec<AgentView>,
     /// Acquaintances, friends and close co-workers among the villagers.
     pub relations: Vec<crate::relations::RelationView>,
+    /// Local trade post and visitor souvenirs (opt-in, no network).
+    pub trade: crate::trade::TradeView,
     /// Daily and weekly goals.
     pub quests: Vec<QuestView>,
     pub prestige: PrestigeView,
@@ -1019,6 +1021,7 @@ pub fn build_state(
         new_repositories,
         agents,
         relations,
+        trade: crate::trade::view(conn, account_id, now)?,
         quests: quests(conn, account_id, now)?,
         prestige: prestige_view(conn, account_id)?,
         facilities: facilities(conn, account_id)?,
@@ -1159,6 +1162,7 @@ pub fn empty_state(
         new_repositories: Vec::new(),
         agents: Vec::new(),
         relations: Vec::new(),
+        trade: crate::trade::empty_view(),
         quests: Vec::new(),
         prestige: PrestigeView {
             count: 0,
