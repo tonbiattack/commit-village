@@ -12,6 +12,7 @@ GitHub のコミットで小さな村が育つ、Windows デスクトップ常�
 エディタやターミナルの邪魔をしない細いストリップで、開発の積み重ねが家・風車・噴水になっていきます。
 
 > このアプリの考え方や設計の背景は [docs/CONCEPT.md](docs/CONCEPT.md) にまとめています。
+> 配布方法（Steam か GitHub Releases か）の検討は [docs/STEAM.md](docs/STEAM.md) にまとめています。
 > 初めて触る場合は、こちらから読むと全体像がつかめます。
 
 ![村のストリップ](docs/screenshots/strip.png)
