@@ -17,7 +17,12 @@ CREATE TABLE IF NOT EXISTS rare_villagers (
 );
 ";
 
-pub const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_V13: &str = r#"
+ALTER TABLE villager_agents ADD COLUMN activity REAL NOT NULL DEFAULT 0;
+ALTER TABLE villager_agents ADD COLUMN last_event_at INTEGER NOT NULL DEFAULT 0;
+"#;
+
+pub const SCHEMA_VERSION: i64 = 13;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -332,6 +337,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 12 {
         conn.execute_batch(SCHEMA_V12)?;
+    }
+    if version < 13 {
+        conn.execute_batch(SCHEMA_V13)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

@@ -8,8 +8,11 @@ export function agentStatusLabel(status: AgentStatus | string): string {
       return "作業中";
     case "resting":
       return "休憩中";
-    default:
+    case "idle":
       return "待機";
+    default:
+      // Never present an unknown state as if it were idle.
+      return "不明";
   }
 }
 
