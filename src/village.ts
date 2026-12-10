@@ -135,6 +135,14 @@ const LANGUAGES: Record<string, { body: number; roof: number; door: number; styl
 
 const SKY_BANDS = 12;
 
+/** Short labels drawn under the specialization landmark. */
+const SPECIALIZATION_LABELS: Record<string, string> = {
+  industry: "工房街",
+  academy: "学びの塔",
+  commerce: "市",
+  ai: "未来塔",
+};
+
 function lerpColor(a: number, b: number, t: number): number {
   const ar = (a >> 16) & 0xff;
   const ag = (a >> 8) & 0xff;
@@ -726,6 +734,7 @@ export class VillageRenderer {
     this.drawLandmarks(width, height);
     this.drawDecorations(width, height);
     this.layoutHouses(width, height);
+    this.drawSpecialization(width, height);
     this.drawOverlay(width, height);
     this.syncRareVillagers();
     this.syncSeasonal();
@@ -771,6 +780,79 @@ export class VillageRenderer {
     node.on('pointertap', () => this.callbacks.onCollectSeasonal());
     this.overlay.addChild(node);
     this.seasonalSprite = node;
+  }
+
+  /**
+   * A single landmark that makes the chosen city policy visible at a glance.
+   * Kept to a handful of shapes so it never competes with the houses.
+   */
+  private drawSpecialization(width: number, height: number): void {
+    const spec = this.state?.specialization ?? "none";
+    if (spec === "none") return;
+    const layer = this.decoLayer;
+    const viewport = this.app?.screen.width ?? width;
+    const x = Math.max(90, Math.min(viewport - 90, width - 90));
+    const baseY = Math.round(height * 0.62) + 6;
+    const dark = 0x2b2a3d;
+    if (spec === "industry") {
+      layer.addChild(
+        new Graphics()
+          .rect(x - 22, baseY - 26, 44, 26)
+          .fill(0x4a4258)
+          .rect(x - 22, baseY - 30, 44, 4)
+          .fill(0x6b5f7a)
+          .rect(x - 12, baseY - 46, 8, 20)
+          .fill(dark)
+          .rect(x + 6, baseY - 40, 6, 14)
+          .fill(dark),
+      );
+      for (const [dx, dy, r] of [
+        [-8, -52, 3.4],
+        [-2, -58, 4.2],
+        [5, -54, 3.2],
+      ] as const) {
+        layer.addChild(new Graphics().circle(x + dx, baseY + dy, r).fill(0x8d8798, 0.55));
+      }
+    } else if (spec === "academy") {
+      layer.addChild(
+        new Graphics()
+          .rect(x - 18, baseY - 18, 36, 18)
+          .fill(0x4a4258)
+          .ellipse(x, baseY - 18, 18, 12)
+          .fill(0x6f6785)
+          .moveTo(x, baseY - 34)
+          .lineTo(x, baseY - 28)
+          .stroke({ color: 0xd9d2e6, width: 1.4 }),
+      );
+      layer.addChild(new Graphics().circle(x, baseY - 36, 2).fill(0xffe08a));
+    } else if (spec === "commerce") {
+      const stall = new Graphics();
+      for (let i = 0; i < 3; i += 1) {
+        stall
+          .rect(x - 22 + i * 16, baseY - 18, 14, 18)
+          .fill(0x5a4b3f)
+          .rect(x - 22 + i * 16, baseY - 22, 14, 5)
+          .fill(i % 2 === 0 ? 0xd96a5a : 0xf0d9a8);
+      }
+      layer.addChild(stall);
+    } else if (spec === "ai") {
+      const tower = new Graphics()
+        .rect(x - 12, baseY - 58, 24, 58)
+        .fill(0x30304a)
+        .rect(x - 12, baseY - 58, 24, 58)
+        .stroke({ color: 0x5ce1d0, width: 1, alpha: 0.6 });
+      for (let i = 0; i < 5; i += 1) {
+        tower.circle(x - 6 + (i % 2) * 12, baseY - 12 - i * 10, 1.6).fill(0x5ce1d0);
+      }
+      layer.addChild(tower);
+    }
+    const label = new Text({
+      text: SPECIALIZATION_LABELS[spec] ?? "",
+      style: { fontFamily: "monospace", fontSize: 7, fill: 0xe7e0f2 },
+    });
+    label.anchor.set(0.5);
+    label.position.set(x, baseY + 8);
+    layer.addChild(label);
   }
 
   private drawSky(width: number, height: number): void {

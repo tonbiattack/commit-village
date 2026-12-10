@@ -460,6 +460,8 @@ export interface LocalRepo {
 export interface VillageState {
   account: Account | null;
   demo: boolean;
+  /** City-wide policy of the active village: none, industry, academy, commerce or ai. */
+  specialization: string;
   hasToken: boolean;
   buildings: Building[];
   wallet: Wallet;

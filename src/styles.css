@@ -1883,3 +1883,11 @@ label.toggle input:checked::after {
 .expedition-shop-row { display: flex; align-items: center; gap: 8px; }
 .expedition-shop-row .muted { font-size: 11px; }
 
+
+/* City specialization: one card of five options, active one highlighted. */
+.specialization-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.specialization-option { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; transition: border-color 120ms ease, background 120ms ease; }
+.specialization-option:hover { border-color: var(--accent); }
+.specialization-option.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.specialization-option strong { font-size: 13px; }
+.specialization-option span { font-size: 11px; color: var(--ink-dim); }

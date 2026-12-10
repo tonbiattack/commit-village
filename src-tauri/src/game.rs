@@ -68,7 +68,21 @@ impl Rewards {
     }
 }
 
-/// Threshold of the *next* level. `level` is the current level (0 = empty).
+/// City specialization multiplies the gold part of every reward. Applied once
+/// where rewards are built, so sync, backfill and local git all agree.
+pub fn scale_rewards(rewards: Rewards, specialization: &str) -> Rewards {
+    let percent = crate::villages::gold_percent(specialization);
+    if percent == 100 {
+        return rewards;
+    }
+    Rewards {
+        commit: rewards.commit * percent / 100,
+        pr_merge: rewards.pr_merge * percent / 100,
+        issue_closed: rewards.issue_closed * percent / 100,
+        release: rewards.release * percent / 100,
+    }
+}
+
 pub fn next_threshold(level: i64, scale: f64) -> i64 {
     let scale = sanitized_scale(scale);
     let base_threshold = if level <= 0 {
@@ -646,6 +660,8 @@ pub fn tick_production(conn: &Connection, account_id: &str, now: i64) -> AppResu
 
 pub fn buy_decoration(conn: &Connection, account_id: &str, id: &str, now: i64) -> AppResult<i64> {
     let def = decoration(id).ok_or_else(|| AppError::msg("その装飾は存在しません"))?;
+    let spec = crate::villages::specialization(conn, account_id)?;
+    let cost = (def.cost * crate::villages::decoration_percent(&spec) / 100).max(1);
     let owned: i64 = conn.query_row(
         "SELECT COUNT(*) FROM decorations WHERE account_id = ?1 AND decoration_id = ?2",
         params![account_id, id],
@@ -659,24 +675,24 @@ pub fn buy_decoration(conn: &Connection, account_id: &str, id: &str, now: i64) -
         params![account_id],
         |row| row.get(0),
     )?;
-    if gold < def.cost {
+    if gold < cost {
         return Err(AppError::msg(format!(
             "ゴールドが足りません（必要 {}G / 所持 {}G）",
-            def.cost, gold
+            cost, gold
         )));
     }
 
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "UPDATE wallet SET gold = gold - ?1 WHERE account_id = ?2",
-        params![def.cost, account_id],
+        params![cost, account_id],
     )?;
     tx.execute(
         "INSERT INTO decorations (account_id, decoration_id, purchased_at) VALUES (?1, ?2, ?3)",
         params![account_id, id, now],
     )?;
     tx.commit()?;
-    Ok(gold - def.cost)
+    Ok(gold - cost)
 }
 
 /// Long-term gold sink: extra plots beside the village. The cost grows 1.6x
@@ -1009,6 +1025,35 @@ mod tests {
             .query_row("SELECT last_tick_rate FROM wallet", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rate, 1.0);
+    }
+
+    #[test]
+    fn commerce_makes_decorations_cheaper() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        crate::villages::ensure(&conn, "octocat", 0).unwrap();
+        conn.execute(
+            "UPDATE wallet SET gold = 1000 WHERE account_id='octocat'",
+            [],
+        )
+        .unwrap();
+        crate::villages::set_specialization(&conn, "octocat", "commerce").unwrap();
+        let left = buy_decoration(&conn, "octocat", "lamp", 0).unwrap();
+        assert_eq!(left, 1000 - 300 * 85 / 100);
+    }
+
+    #[test]
+    fn scale_rewards_follows_the_city_policy() {
+        let rewards = Rewards {
+            commit: 100,
+            pr_merge: 50,
+            issue_closed: 30,
+            release: 200,
+        };
+        let industry = scale_rewards(rewards.clone(), "industry");
+        assert_eq!(industry.commit, 115);
+        assert_eq!(industry.pr_merge, 57);
+        assert_eq!(scale_rewards(rewards, "none").commit, 100);
     }
 
     #[test]

@@ -781,6 +781,16 @@ pub fn set_active_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
 }
 
 #[tauri::command]
+pub fn set_village_specialization(app: AppHandle, value: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villages::set_specialization(conn, account, &value)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
 pub fn set_village_repositories(
     app: AppHandle,
     id: i64,

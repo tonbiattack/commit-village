@@ -123,6 +123,7 @@ pub fn run() {
             commands::rename_village,
             commands::delete_village,
             commands::set_active_village,
+            commands::set_village_specialization,
             commands::set_village_repositories,
             commands::growth_history,
             commands::public_snapshot,

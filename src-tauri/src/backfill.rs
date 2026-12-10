@@ -152,7 +152,9 @@ pub fn ingest(
     commits: &[GithubCommit],
     now: i64,
 ) -> AppResult<(i64, i64, i64)> {
-    let rewards = Rewards::from_settings(&Settings::load(conn)?);
+    let specialization = crate::villages::specialization(conn, account)?;
+    let rewards =
+        crate::game::scale_rewards(Rewards::from_settings(&Settings::load(conn)?), &specialization);
     let mut seen: HashSet<String> = HashSet::new();
     let (mut count, mut rewarded, mut gold) = (0, 0, 0);
     for commit in commits {

@@ -500,8 +500,11 @@ pub fn start(
     let monster = dest.monster + lcg(&mut seed) % 8;
     let success = power >= monster;
     let outcome = if success { "success" } else { "failure" };
+    let spec = crate::villages::specialization(conn, account_id)?;
     let gold = if success {
-        dest.gold * polic.reward_percent / 100 + lcg(&mut seed) % 15
+        (dest.gold * polic.reward_percent / 100 + lcg(&mut seed) % 15)
+            * crate::villages::expedition_percent(&spec)
+            / 100
     } else {
         0
     };

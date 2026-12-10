@@ -7,6 +7,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
   return {
     account: null,
     demo: true,
+    specialization: "none",
     hasToken: false,
     villages: [],
     activeVillage: 0,

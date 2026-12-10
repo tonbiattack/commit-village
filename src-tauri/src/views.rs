@@ -402,6 +402,8 @@ pub fn seasonal_view(conn: &Connection, account_id: &str, now: i64) -> AppResult
 pub struct VillageState {
     pub account: Option<AccountView>,
     pub demo: bool,
+    /// City-wide specialization of the active village ("none" when unset).
+    pub specialization: String,
     pub has_token: bool,
     pub buildings: Vec<BuildingView>,
     pub wallet: WalletView,
@@ -960,6 +962,7 @@ pub fn build_state(
     Ok(VillageState {
         account,
         demo,
+        specialization: crate::villages::specialization(conn, account_id)?,
         has_token,
         buildings,
         wallet: WalletView {
@@ -1107,6 +1110,7 @@ pub fn empty_state(
     Ok(VillageState {
         account: None,
         demo,
+        specialization: "none".to_string(),
         has_token,
         buildings: Vec::new(),
         wallet: WalletView {
