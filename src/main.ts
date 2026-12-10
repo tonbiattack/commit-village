@@ -272,6 +272,10 @@ const panel = new Panel($("#panel"), $("#panel-title"), $("#panel-body"), {
   },
 });
 
+// Tray left click: the backend reveals the window and asks for the panel.
+void api.onEvent("open-panel", () => {
+  void panel.open("stats");
+});
 
 let timelapseTimer = 0;
 let timelapseFrames: Snapshot[] = [];

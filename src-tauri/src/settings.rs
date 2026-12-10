@@ -54,6 +54,9 @@ impl Settings {
         "time_of_day",
         "season",
         "weather",
+        "notify_daily_bonus",
+        "notify_level_up",
+        "notify_quest_ready",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not
@@ -89,7 +92,8 @@ impl Settings {
                 Err(_) => String::new(),
             },
             "include_branches" | "click_through" | "always_on_top" | "animations" | "low_power"
-            | "mask_private" | "demo_mode" | "onboarding_done" | "sound" | "production_enabled" => {
+            | "mask_private" | "demo_mode" | "onboarding_done" | "sound" | "production_enabled"
+            | "notify_daily_bonus" | "notify_level_up" | "notify_quest_ready" => {
                 if matches!(value, "true" | "false") {
                     value.to_string()
                 } else {

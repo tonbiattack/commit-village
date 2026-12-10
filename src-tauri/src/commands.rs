@@ -62,6 +62,30 @@ fn notify(app: &AppHandle) {
     let _ = app.emit("state-changed", ());
 }
 
+/// Sends desktop notifications for things that changed since the last check.
+/// Only called after activity changed (sync or agent events), so the full
+/// state is not rebuilt on every scheduler tick.
+fn notify_pending(app: &AppHandle, state: &AppState) {
+    let settings = {
+        let conn = lock(&state.db);
+        match Settings::load(&conn) {
+            Ok(settings) => settings,
+            Err(_) => return,
+        }
+    };
+    if settings.bool("demo_mode") {
+        return;
+    }
+    let Ok(current) = collect_state_inner(state) else {
+        return;
+    };
+    let notices = {
+        let conn = lock(&state.db);
+        crate::notifications::evaluate(&conn, &current).unwrap_or_default()
+    };
+    crate::notifications::send_all(app, notices);
+}
+
 async fn blocking<T, F>(app: AppHandle, task: F) -> AppResult<T>
 where
     T: Send + 'static,
@@ -1212,6 +1236,17 @@ pub fn claim_daily_bonus(app: AppHandle) -> AppResult<DailyBonus> {
         }
     };
     if bonus.gold > 0 {
+        let enabled = {
+            let conn = lock(&state.db);
+            Settings::load(&conn)
+                .map(|settings| settings.raw("notify_daily_bonus") != "false")
+                .unwrap_or(true)
+        };
+        if enabled {
+            if let Some(notice) = crate::notifications::daily_bonus_notice(bonus.gold) {
+                crate::notifications::send(&app, &notice);
+            }
+        }
         notify(&app);
     }
     Ok(bonus)
@@ -1412,6 +1447,7 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
             if applied > 0 || expired > 0 {
                 drop(conn);
                 notify(app);
+                notify_pending(app, &state);
             }
         }
     }
@@ -1443,6 +1479,7 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     let _ = run_sync(app);
+    notify_pending(app, &state);
     Ok(())
 }
 

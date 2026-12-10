@@ -10,6 +10,7 @@ mod error;
 mod game;
 mod github;
 mod kinds;
+mod notifications;
 mod panel;
 mod quests;
 mod rare;
@@ -31,6 +32,7 @@ pub fn now_ts() -> i64 {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let data_dir = match std::env::var("COMMIT_VILLAGE_DATA_DIR") {

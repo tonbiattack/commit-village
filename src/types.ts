@@ -113,6 +113,9 @@ export interface PublicSettings {
   timeOfDay: string;
   season: string;
   weather: string;
+  notifyDailyBonus: boolean;
+  notifyLevelUp: boolean;
+  notifyQuestReady: boolean;
 }
 
 export interface Decoration {
