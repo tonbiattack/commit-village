@@ -62,6 +62,7 @@ impl Settings {
         "backup_dir",
         "local_scan_root",
         "public_show_name",
+        "token_effects",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not
@@ -103,7 +104,7 @@ impl Settings {
             "include_branches" | "click_through" | "always_on_top" | "animations" | "low_power"
             | "mask_private" | "demo_mode" | "onboarding_done" | "sound" | "production_enabled"
             | "notify_daily_bonus" | "notify_level_up" | "notify_quest_ready"
-            | "backup_enabled" | "public_show_name" => {
+            | "backup_enabled" | "public_show_name" | "token_effects" => {
                 if matches!(value, "true" | "false") {
                     value.to_string()
                 } else {

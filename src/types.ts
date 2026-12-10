@@ -142,6 +142,7 @@ export interface PublicSettings {
   demoMode: boolean;
   onboardingDone: boolean;
   sound: boolean;
+  tokenEffects: boolean;
   windowHeight: number;
   balancePreset: string;
   timeOfDay: string;
@@ -240,6 +241,9 @@ export interface AgentStat {
   completionsWeek: number;
   activeToday: number;
   activeWeek: number;
+  /** Tokens reported today and this week. 0 for adapters without usage data. */
+  tokensToday: number;
+  tokensWeek: number;
   /** Working seconds for the last 7 days, oldest first. */
   busy: number[];
 }

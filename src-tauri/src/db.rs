@@ -92,7 +92,13 @@ CREATE INDEX IF NOT EXISTS idx_agent_activity
     ON agent_activity(account_id, agent_id, at);
 "#;
 
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_V21: &str = r#"
+-- Optional token usage reported by AI agent adapters. Only counts are stored;
+-- prompts, responses and file contents never reach the database.
+ALTER TABLE agent_activity ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
+"#;
+
+pub const SCHEMA_VERSION: i64 = 21;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -341,6 +347,7 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("demo_mode", "false"),
     ("onboarding_done", "false"),
     ("sound", "false"),
+    ("token_effects", "true"),
     ("production_enabled", "true"),
     ("reward_commit", "10"),
     ("reward_pr_merge", "50"),
@@ -434,6 +441,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 20 {
         conn.execute_batch(SCHEMA_V20)?;
+    }
+    if version < 21 {
+        conn.execute_batch(SCHEMA_V21)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

@@ -12,6 +12,7 @@
   .\agent-event.ps1 -Agent "DSH" -Status working
   .\agent-event.ps1 -Agent "Claude Code" -Status idle -Repository "owner/repo"
   .\agent-event.ps1 -Agent "Codex" -Status resting -DataDir "D:\village-data"
+  .\agent-event.ps1 -Agent "DSH" -Status working -Tokens 1240
 #>
 [CmdletBinding()]
 param(
@@ -21,6 +22,9 @@ param(
     [string]$Status,
     [string]$Repository,
     [string]$SessionId = "default",
+    # Optional token count for this turn. Only the number is written; prompts
+    # and responses must never be passed to this script.
+    [ValidateRange(0, 10000000)][int]$Tokens = 0,
     [string]$DataDir = ""
 )
 
@@ -43,6 +47,9 @@ $event = [pscustomobject]@{
 }
 if (-not [string]::IsNullOrWhiteSpace($Repository)) {
     $event | Add-Member -NotePropertyName "repository" -NotePropertyValue $Repository
+}
+if ($Tokens -gt 0) {
+    $event | Add-Member -NotePropertyName "tokens" -NotePropertyValue $Tokens
 }
 
 $line = ConvertTo-Json -InputObject $event -Compress

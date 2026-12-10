@@ -26,6 +26,9 @@ pub const MAX_EVENTS_PER_TICK: usize = 500;
 pub const ACTIVITY_HALF_LIFE_SECS: f64 = 600.0;
 /// Upper bound for the activity score shown in the UI.
 pub const ACTIVITY_CAP: f64 = 12.0;
+/// Upper bound for one event's token count. Larger values are clamped so a
+/// buggy adapter cannot overflow the totals.
+pub const TOKEN_CAP: i64 = 10_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentEvent {
@@ -34,6 +37,8 @@ pub struct AgentEvent {
     pub repository: Option<String>,
     pub status: String,
     pub at: i64,
+    /// Optional token usage. Adapters that do not report usage leave this at 0.
+    pub tokens: i64,
 }
 
 /// Accepts the English state names plus the Japanese labels used by the UI.
@@ -64,6 +69,7 @@ pub fn parse_line(line: &str) -> Result<AgentEvent, String> {
         .and_then(|raw| normalize_status(&raw).map(str::to_string))
         .ok_or("status は working / idle / resting のいずれかにしてください")?;
     let repository = text("repository");
+    let tokens = parse_tokens(&value);
     let at = value
         .get("at")
         .and_then(|item| item.as_i64())
@@ -75,7 +81,46 @@ pub fn parse_line(line: &str) -> Result<AgentEvent, String> {
         repository,
         status,
         at,
+        tokens,
     })
+}
+
+/// Reads an optional token count.
+///
+/// Accepts a plain number or an object with the fields common AI CLIs report
+/// (`input`, `output`, `cacheRead`, `cacheWrite`, and their snake_case forms).
+/// Anything unrecognised counts as zero, so old payloads keep working.
+fn parse_tokens(value: &serde_json::Value) -> i64 {
+    let number = |item: &serde_json::Value| {
+        item.as_i64()
+            .or_else(|| item.as_f64().map(|number| number as i64))
+            .filter(|number| *number >= 0)
+    };
+    let usage = match value.get("tokens") {
+        Some(usage) => usage,
+        None => return 0,
+    };
+    if let Some(single) = number(usage) {
+        return single.min(TOKEN_CAP);
+    }
+    let Some(object) = usage.as_object() else {
+        return 0;
+    };
+    let total = [
+        "input",
+        "output",
+        "cacheRead",
+        "cacheWrite",
+        "cache_read",
+        "cache_write",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ]
+    .iter()
+    .filter_map(|key| object.get(*key))
+    .filter_map(number)
+    .fold(0i64, i64::saturating_add);
+    total.min(TOKEN_CAP)
 }
 
 /// Recent-event intensity: 1 point per event, halving every 10 quiet minutes.
@@ -121,7 +166,7 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
     let mut recorded: Option<(i64, String)> = None;
     match existing {
         Some((agent_id, _, _, previous_status)) => {
-            if previous_status != event.status {
+            if previous_status != event.status || event.tokens > 0 {
                 recorded = Some((agent_id, event.status.clone()));
             }
             conn.execute(
@@ -141,11 +186,11 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
                 params![account, event.agent, event.status, repository_id, now],
             )?;
             let agent_id = conn.last_insert_rowid();
-            crate::agent_stats::record(conn, account, agent_id, &event.status, now)?;
+            crate::agent_stats::record(conn, account, agent_id, &event.status, now, event.tokens)?;
         }
     }
     if let Some((agent_id, status)) = recorded {
-        crate::agent_stats::record(conn, account, agent_id, &status, now)?;
+        crate::agent_stats::record(conn, account, agent_id, &status, now, event.tokens)?;
     }
     conn.execute(
         "INSERT OR IGNORE INTO agent_events_applied (id, applied_at) VALUES (?1, ?2)",
@@ -230,6 +275,7 @@ mod tests {
             repository: None,
             status: "working".to_string(),
             at,
+            tokens: 0,
         };
         assert!(apply(&conn, "1", &event("e1", 1_000), 1_000).unwrap());
         assert!(apply(&conn, "1", &event("e2", 1_600), 1_600).unwrap());
@@ -242,6 +288,54 @@ mod tests {
             .unwrap();
         assert!((activity - 1.5).abs() < 1e-9, "got {activity}");
         assert_eq!(last, 1_600);
+    }
+
+    #[test]
+    fn token_usage_is_read_in_several_shapes() {
+        let plain =
+            parse_line(r#"{"id":"t1","agent":"A","status":"working","tokens":1234}"#).unwrap();
+        assert_eq!(plain.tokens, 1234);
+
+        let object = parse_line(
+            r#"{"id":"t2","agent":"A","status":"working","tokens":{"input":100,"output":50,"cacheRead":10}}"#,
+        )
+        .unwrap();
+        assert_eq!(object.tokens, 160);
+
+        // Negative and non-numeric counts are ignored rather than trusted.
+        let negative =
+            parse_line(r#"{"id":"t3","agent":"A","status":"working","tokens":-5}"#).unwrap();
+        assert_eq!(negative.tokens, 0);
+        let text =
+            parse_line(r#"{"id":"t4","agent":"A","status":"working","tokens":"lots"}"#).unwrap();
+        assert_eq!(text.tokens, 0);
+
+        // Old payloads without the field keep working.
+        let missing = parse_line(r#"{"id":"t5","agent":"A","status":"working"}"#).unwrap();
+        assert_eq!(missing.tokens, 0);
+
+        let huge =
+            parse_line(r#"{"id":"t6","agent":"A","status":"working","tokens":999999999999}"#)
+                .unwrap();
+        assert_eq!(huge.tokens, TOKEN_CAP);
+    }
+
+    #[test]
+    fn tokens_accumulate_without_a_status_change() {
+        let conn = conn();
+        let first = crate::now_ts();
+        let one =
+            parse_line(r#"{"id":"a","agent":"DSH","status":"working","tokens":1200}"#).unwrap();
+        let two = parse_line(
+            r#"{"id":"b","agent":"DSH","status":"working","tokens":{"input":300,"output":100}}"#,
+        )
+        .unwrap();
+        assert!(apply(&conn, "1", &one, first).unwrap());
+        assert!(apply(&conn, "1", &two, first).unwrap());
+        let stats = crate::agent_stats::stats_for(&conn, "1").unwrap();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].tokens_today, 1_600);
+        assert_eq!(stats[0].tokens_week, 1_600);
     }
 
     #[test]

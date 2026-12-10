@@ -1,7 +1,7 @@
 let toolPreview = "";
 
 import * as api from "./api";
-import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
+import { formatGold, formatRate, formatTokens, languageLabel, levelProgress, relativeTime } from "./format";
 import { AGENT_STATUSES, agentStatusLabel } from "./agents";
 
 function minutes(seconds: number): string {
@@ -631,6 +631,7 @@ export class Panel {
       checkbox("マウス操作を透過", state.settings.clickThrough, (checked) => void this.updateSetting("click_through", checked)),
       checkbox("アニメーション", state.settings.animations, (checked) => void this.updateSetting("animations", checked)),
       checkbox("低電力モード", state.settings.lowPower, (checked) => void this.updateSetting("low_power", checked)),
+      checkbox("トークン演出", state.settings.tokenEffects, (checked) => void this.updateSetting("token_effects", checked)),
       checkbox("プライベートリポジトリ名を隠す", state.settings.maskPrivate, (checked) => void this.updateSetting("mask_private", checked)),
     );
     sections.push(displayCard);
@@ -1776,7 +1777,11 @@ export class Panel {
             h(
               "span",
               { class: "agent-stat-figure" },
-              `今日 ${minutes(stat.activeToday)}・今週 ${minutes(stat.activeWeek)}・完了 ${stat.completionsWeek}`,
+              `今日 ${minutes(stat.activeToday)}・今週 ${minutes(stat.activeWeek)}・完了 ${stat.completionsWeek}${
+                stat.tokensToday > 0 || stat.tokensWeek > 0
+                  ? `・トークン ${formatTokens(stat.tokensToday)}（今週 ${formatTokens(stat.tokensWeek)}）`
+                  : ''
+              }`,
             ),
           ),
           bars,

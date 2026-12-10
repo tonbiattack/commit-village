@@ -15,6 +15,8 @@ use crate::now_ts;
 pub struct Activity {
     pub status: String,
     pub at: i64,
+    /// Optional tokens reported with the event.
+    pub tokens: i64,
 }
 
 /// One agent's summary for the panel.
@@ -31,6 +33,10 @@ pub struct AgentStatView {
     /// Seconds counted as working today, this week and this month.
     pub active_today: i64,
     pub active_week: i64,
+    /// Tokens reported today and in the last seven days. Adapters that do not
+    /// report usage leave both at zero.
+    pub tokens_today: i64,
+    pub tokens_week: i64,
     /// Last 7 days of working seconds, oldest first.
     pub busy: Vec<i64>,
 }
@@ -46,10 +52,12 @@ pub fn record(
     agent_id: i64,
     status: &str,
     at: i64,
+    tokens: i64,
 ) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO agent_activity (account_id, agent_id, status, at) VALUES (?1, ?2, ?3, ?4)",
-        params![account_id, agent_id, status, at],
+        "INSERT INTO agent_activity (account_id, agent_id, status, at, tokens)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![account_id, agent_id, status, at, tokens.max(0)],
     )?;
     Ok(())
 }
@@ -126,6 +134,16 @@ pub fn summarize(
             sum_window(&spans, from, from + DAY)
         })
         .collect();
+    let tokens_today = rows
+        .iter()
+        .filter(|row| row.at >= today_start)
+        .map(|row| row.tokens)
+        .fold(0i64, i64::saturating_add);
+    let tokens_week = rows
+        .iter()
+        .filter(|row| row.at >= week_start)
+        .map(|row| row.tokens)
+        .fold(0i64, i64::saturating_add);
     AgentStatView {
         agent_id,
         name: name.to_string(),
@@ -134,6 +152,8 @@ pub fn summarize(
         completions_week,
         active_today: sum_window(&spans, today_start, now),
         active_week: sum_window(&spans, week_start, now),
+        tokens_today,
+        tokens_week,
         busy,
     }
 }
@@ -153,7 +173,7 @@ pub fn stats_for(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentStat
         ))
     })?;
     let mut history = conn.prepare(
-        "SELECT agent_id, status, at FROM agent_activity
+        "SELECT agent_id, status, at, tokens FROM agent_activity
          WHERE account_id = ?1 ORDER BY agent_id, at",
     )?;
     let events = history.query_map(params![account_id], |row| {
@@ -162,6 +182,7 @@ pub fn stats_for(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentStat
             Activity {
                 status: row.get(1)?,
                 at: row.get(2)?,
+                tokens: row.get(3)?,
             },
         ))
     })?;
@@ -191,6 +212,7 @@ mod tests {
             .map(|(status, at)| Activity {
                 status: (*status).to_string(),
                 at: *at,
+                tokens: 0,
             })
             .collect()
     }
@@ -251,6 +273,42 @@ mod tests {
     }
 
     #[test]
+    fn token_totals_respect_the_windows() {
+        let now = 1_700_000_000;
+        let today = day_start(now);
+        let rows = vec![
+            Activity {
+                status: "working".to_string(),
+                at: today - 2 * DAY,
+                tokens: 400,
+            },
+            Activity {
+                status: "idle".to_string(),
+                at: today - 2 * DAY + 60,
+                tokens: 0,
+            },
+            Activity {
+                status: "working".to_string(),
+                at: today + 10,
+                tokens: 1_000,
+            },
+            Activity {
+                status: "idle".to_string(),
+                at: today + 70,
+                tokens: 500,
+            },
+            Activity {
+                status: "idle".to_string(),
+                at: today - 9 * DAY,
+                tokens: 9_999,
+            },
+        ];
+        let stat = summarize(1, "Claude", "idle", &rows, now, today);
+        assert_eq!(stat.tokens_today, 1_500);
+        assert_eq!(stat.tokens_week, 1_900);
+    }
+
+    #[test]
     fn recorded_rows_round_trip() {
         let conn = Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
@@ -265,8 +323,8 @@ mod tests {
         )
         .unwrap();
         let id = conn.last_insert_rowid();
-        record(&conn, "1", id, "working", 100).unwrap();
-        record(&conn, "1", id, "idle", 160).unwrap();
+        record(&conn, "1", id, "working", 100, 1_200).unwrap();
+        record(&conn, "1", id, "idle", 160, 60).unwrap();
         let stats = stats_for(&conn, "1").unwrap();
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].name, "Claude");
