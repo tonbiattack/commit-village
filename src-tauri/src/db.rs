@@ -41,7 +41,18 @@ CREATE TABLE IF NOT EXISTS village_land (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_V16: &str = r#"
+CREATE TABLE IF NOT EXISTS building_evolution (
+    repository_id  INTEGER NOT NULL,
+    tier           INTEGER NOT NULL,
+    branch         TEXT NOT NULL,
+    bonus_percent  INTEGER NOT NULL,
+    chosen_at      INTEGER NOT NULL,
+    PRIMARY KEY (repository_id, tier)
+);
+"#;
+
+pub const SCHEMA_VERSION: i64 = 16;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -365,6 +376,10 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 15 {
         conn.execute_batch(SCHEMA_V15)?;
+    }
+
+    if version < 16 {
+        conn.execute_batch(SCHEMA_V16)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

@@ -148,6 +148,7 @@ mod tests {
             kind: "house".into(),
             kind_manual: false,
             position: None,
+            evolutions: Vec::new(),
         }
     }
 

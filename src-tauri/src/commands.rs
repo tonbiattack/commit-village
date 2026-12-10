@@ -774,6 +774,22 @@ pub fn upgrade_facility(app: AppHandle, id: String) -> AppResult<VillageState> {
 }
 
 /// Buys one extra plot beside the village with gold.
+/// Chooses one evolution branch for a building, charging its gold cost.
+#[tauri::command]
+pub fn evolve_building(
+    app: AppHandle,
+    repository_id: i64,
+    tier: i64,
+    branch: String,
+) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, _account| {
+        crate::game::evolve(conn, repository_id, tier, &branch, crate::now_ts())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
 #[tauri::command]
 pub fn buy_land(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();

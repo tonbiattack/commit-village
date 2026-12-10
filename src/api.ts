@@ -67,6 +67,8 @@ export const setBalancePreset = (preset: string) =>
   invoke<VillageState>('set_balance_preset', { preset });
 export const setBuildingKind = (repositoryId: number, kind: BuildingKind | null) =>
   invoke<VillageState>('set_building_kind', { repositoryId, kind });
+export const evolveBuilding = (repositoryId: number, tier: number, branch: string) =>
+  invoke<VillageState>('evolve_building', { repositoryId, tier, branch });
 export const movePlacement = (kind: 'building' | 'decoration', refId: string, x: number) =>
   invoke<VillageState>('move_placement', { kind, refId, x });
 export const resetPlacements = () => invoke<VillageState>('reset_placements');
@@ -122,6 +124,7 @@ export const api = {
   backfillHistory,
   setBalancePreset,
   setBuildingKind,
+  evolveBuilding,
   movePlacement,
   resetPlacements,
   dismissNewRepositories,

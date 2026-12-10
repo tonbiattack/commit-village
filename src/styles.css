@@ -932,6 +932,68 @@ label.toggle input:checked::after {
 .landmark.built { color: var(--ink); border-color: rgba(255, 207, 131, 0.35); background: rgba(255, 207, 131, 0.08); }
 .landmark.built .landmark-name { color: var(--gold); }
 
+
+.evo-list {
+  display: grid;
+  gap: 12px;
+}
+
+.evo-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.evo-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.evo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.evo-level {
+  color: var(--muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.evo-tier {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.evo-tier-label {
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 84px;
+}
+
+.evo-chosen {
+  color: var(--gold);
+  font-size: 12px;
+}
+
+.evo-button {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+.evo-button.disabled,
+.evo-button:disabled {
+  opacity: 0.45;
+}
+
 .kind-list {
   display: grid;
   gap: 8px;

@@ -1210,6 +1210,80 @@ export class Panel {
       ),
     );
 
+    // Building evolutions ---------------------------------------------------
+    const evoRows = h("div", { class: "evo-list" });
+    for (const building of state.buildings) {
+      const tiers = building.evolutions ?? [];
+      if (tiers.length === 0) continue;
+      const row = h(
+        "div",
+        { class: "evo-row" },
+        h(
+          "div",
+          { class: "evo-head" },
+          h("span", { class: "evo-name" }, building.name),
+          h("span", { class: "evo-level" }, `Lv ${building.level}`),
+        ),
+      );
+      for (const tier of tiers) {
+        const line = h(
+          "div",
+          { class: "evo-tier" },
+          h(
+            "span",
+            { class: "evo-tier-label" },
+            `進化${tier.tier === 1 ? "①" : "②"} Lv${tier.requiredLevel}`,
+          ),
+        );
+        if (tier.chosen) {
+          const picked = tier.options.find((option) => option.id === tier.chosen);
+          line.append(
+            h(
+              "span",
+              { class: "evo-chosen" },
+              picked ? `${picked.name}・生産 +${picked.bonusPercent}%` : tier.chosen,
+            ),
+          );
+        } else {
+          for (const option of tier.options) {
+            const affordable = building.level >= tier.requiredLevel && state.wallet.gold >= option.cost;
+            const node = button(
+              `${option.name} ${option.cost}G・+${option.bonusPercent}%`,
+              () => {
+                void this.run(async () => {
+                  await api.evolveBuilding(building.repositoryId, tier.tier, option.id);
+                  this.hooks.toast(`${option.name} に進化しました`);
+                  await this.hooks.refresh();
+                  await this.reload();
+                });
+              },
+              `evo-button${affordable ? "" : " disabled"}`,
+            );
+            node.disabled = !affordable;
+            node.title = option.description;
+            line.append(node);
+          }
+        }
+        row.append(line);
+      }
+      evoRows.append(row);
+    }
+    if (evoRows.childElementCount > 0) {
+      sections.push(
+        h(
+          "section",
+          { class: "card" },
+          h("h3", {}, "建物の進化"),
+          h(
+            "p",
+            { class: "muted" },
+            "建物は Lv3 と Lv6 で進化先を選べます。選ぶと生産が増えますが、やり直しはできません。",
+          ),
+          evoRows,
+        ),
+      );
+    }
+
     // Demo / data ----------------------------------------------------------
     const dataCard = h("section", { class: "card" }, h("h3", {}, "データ"));
     dataCard.append(

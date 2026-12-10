@@ -453,12 +453,111 @@ pub fn record_event(
     Ok(true)
 }
 
+/// Effective kind of one building: the manual override when valid, else the
+/// automatic classification. Mirrors the rule used by the state views.
+fn effective_kind(conn: &Connection, repository_id: i64) -> AppResult<&'static str> {
+    let (language, name): (Option<String>, String) = conn.query_row(
+        "SELECT b.language, r.name FROM buildings b
+         JOIN repositories r ON r.id = b.repository_id
+         WHERE b.repository_id = ?1",
+        params![repository_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let manual: Option<String> = conn
+        .query_row(
+            "SELECT kind FROM building_kinds WHERE repository_id = ?1",
+            params![repository_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut kind = crate::kinds::classify(language.as_deref(), &name);
+    if let Some(manual) = manual {
+        if let Some((id, _)) = crate::kinds::KINDS
+            .iter()
+            .find(|(id, _)| *id == manual.as_str())
+        {
+            kind = id;
+        }
+    }
+    Ok(kind)
+}
+
+/// Applies one evolution choice, charging its gold cost.
+pub fn evolve(
+    conn: &Connection,
+    repository_id: i64,
+    tier: i64,
+    branch: &str,
+    now: i64,
+) -> AppResult<()> {
+    let kind = effective_kind(conn, repository_id)?;
+    let (path, choice) = crate::evolutions::choice(kind, tier, branch)
+        .ok_or_else(|| AppError::msg("この建物では選べない進化です"))?;
+    let level: i64 = conn.query_row(
+        "SELECT level FROM buildings WHERE repository_id = ?1",
+        params![repository_id],
+        |row| row.get(0),
+    )?;
+    if level < path.required_level {
+        return Err(AppError::msg(format!(
+            "レベル {} から選べます（現在 Lv {}）",
+            path.required_level, level
+        )));
+    }
+    let already: Option<String> = conn
+        .query_row(
+            "SELECT branch FROM building_evolution WHERE repository_id = ?1 AND tier = ?2",
+            params![repository_id, tier],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if already.is_some() {
+        return Err(AppError::msg("この段階はすでに進化しています"));
+    }
+    let account_id: String = conn.query_row(
+        "SELECT account_id FROM repositories WHERE id = ?1",
+        params![repository_id],
+        |row| row.get(0),
+    )?;
+    let gold: i64 = conn.query_row(
+        "SELECT gold FROM wallet WHERE account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?;
+    if gold < choice.cost {
+        return Err(AppError::msg(format!(
+            "ゴールドが足りません（必要 {}G / 所持 {}G）",
+            choice.cost, gold
+        )));
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE wallet SET gold = gold - ?1 WHERE account_id = ?2",
+        params![choice.cost, account_id],
+    )?;
+    tx.execute(
+        "INSERT INTO building_evolution (repository_id, tier, branch, bonus_percent, chosen_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![repository_id, tier, branch, choice.bonus_percent, now],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Total gold per hour from all owned buildings, boosted by decorations.
+///
+/// Evolved buildings multiply their own level by their evolution bonus, so the
+/// village can keep growing after every building reaches a high level.
 pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
-    let total_levels: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(b.level), 0)
+    let total_levels: f64 = conn.query_row(
+        "SELECT COALESCE(SUM(b.level * (1.0 + COALESCE(ev.bonus, 0) / 100.0)), 0)
          FROM buildings b
          JOIN repositories r ON r.id = b.repository_id
+         LEFT JOIN (
+             SELECT repository_id, SUM(bonus_percent) AS bonus
+             FROM building_evolution
+             GROUP BY repository_id
+         ) ev ON ev.repository_id = b.repository_id
          WHERE r.account_id = ?1 AND r.selected = 1",
         params![account_id],
         |row| row.get(0),
@@ -469,7 +568,7 @@ pub fn current_rate(conn: &Connection, account_id: &str) -> AppResult<f64> {
         |row| row.get(0),
     )?;
     let settings = Settings::load(conn)?;
-    Ok(total_levels as f64
+    Ok(total_levels
         * GOLD_PER_LEVEL_HOUR
         * crate::achievements::decoration_multiplier(owned)
         * renown_multiplier(settings.i64("renown"))
@@ -1075,6 +1174,49 @@ mod tests {
                 assert!(max_level >= 4, "1000/day should reach a high level");
             }
         }
+    }
+
+    #[test]
+    fn evolutions_check_level_gold_and_unique_tiers() {
+        let conn = db::open_memory().unwrap();
+        db::ensure_account(&conn, "octocat", None, None).unwrap();
+        seed_repo(&conn, "octocat", 1).unwrap();
+        let err = evolve(&conn, 1, 1, "forge", 10).unwrap_err();
+        assert!(err.to_string().contains("Lv 0"), "{err}");
+        conn.execute(
+            "UPDATE buildings SET level = 3, rewarded_commits = 30 WHERE repository_id = 1",
+            [],
+        )
+        .unwrap();
+        let err = evolve(&conn, 1, 1, "forge", 10).unwrap_err();
+        assert!(err.to_string().contains("400G"), "{err}");
+        conn.execute(
+            "UPDATE wallet SET gold = 5000 WHERE account_id = 'octocat'",
+            [],
+        )
+        .unwrap();
+        evolve(&conn, 1, 1, "forge", 10).unwrap();
+        let gold: i64 = conn
+            .query_row(
+                "SELECT gold FROM wallet WHERE account_id = 'octocat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gold, 4600);
+        assert!(evolve(&conn, 1, 1, "laboratory", 11).is_err());
+        let rate = current_rate(&conn, "octocat").unwrap();
+        assert!((rate - 3.0 * 1.05).abs() < 1e-6, "{rate}");
+        assert!(evolve(&conn, 1, 2, "factory", 12).is_err());
+        assert!(evolve(&conn, 1, 2, "nope", 12).is_err());
+        let bonus: i64 = conn
+            .query_row(
+                "SELECT SUM(bonus_percent) FROM building_evolution WHERE repository_id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(bonus, 5);
     }
 
     #[test]
