@@ -11,3 +11,4 @@ live-data/
 Thumbs.db
 docs/screenshots/*.tmp.png
 .backup-data/
+.pr-data/
