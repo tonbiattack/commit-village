@@ -158,11 +158,16 @@ export class Panel {
       building: "建物の記録",
     };
     this.title.textContent = titles[this.kind];
-    const children: Child[] = [];
-    if (this.kind === "settings") children.push(this.renderSettings(state, setup));
-    else if (this.kind === "stats") children.push(this.renderStats(state));
-    else if (this.kind === "building") children.push(this.renderBuilding(state));
-    this.body.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
+    try {
+      const children: Child[] = [];
+      if (this.kind === "settings") children.push(this.renderSettings(state, setup));
+      else if (this.kind === "stats") children.push(this.renderStats(state));
+      else if (this.kind === "building") children.push(this.renderBuilding(state));
+      this.body.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.body.replaceChildren(h("p", { class: "muted" }, `パネルを表示できませんでした: ${message}`));
+    }
   }
 
   private repoRow(building: Building): HTMLButtonElement {
@@ -1622,7 +1627,8 @@ export class Panel {
             "div",
             { class: "row" },
             button("タイムラプス再生", () => window.dispatchEvent(new CustomEvent("cv:timelapse"))),
-            button("画像を保存", () => window.dispatchEvent(new CustomEvent("cv:save-image"))),
+            button("絵葉書を保存", () => window.dispatchEvent(new CustomEvent("cv:save-image"))),
+            button("説明文をコピー", () => window.dispatchEvent(new CustomEvent("cv:copy-caption"))),
           ),
         ),
       h(
