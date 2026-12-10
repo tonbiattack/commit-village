@@ -1923,6 +1923,12 @@ export class Panel {
             button("タイムラプス再生", () => window.dispatchEvent(new CustomEvent("cv:timelapse"))),
             button("絵葉書を保存", () => window.dispatchEvent(new CustomEvent("cv:save-image"))),
             button("説明文をコピー", () => window.dispatchEvent(new CustomEvent("cv:copy-caption"))),
+            button("一覧をCSVで保存", async () => {
+              await this.run(async () => {
+                const path = await api.exportCommitsCsv();
+                this.hooks.toast(`CSVを保存しました: ${path}`);
+              });
+            }),
           ),
         ),
       h(
