@@ -8,6 +8,7 @@ import { stageFor } from './stage';
 import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
+import { houseMilestones, houseTier, houseWindowCount, type HouseTier } from './house';
 import {
   ambientInterval,
   completionBurst,
@@ -88,6 +89,8 @@ interface Actor {
   age: number;
   duration: number;
   update: (age: number) => void;
+  /** Keep the node alive after the animation (used for the house bounce). */
+  persist?: boolean;
 }
 
 type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
@@ -230,7 +233,10 @@ export class VillageRenderer {
     this.app = app;
     app.stage.addChild(this.sky, this.stageRoot);
     this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.fogLayer, this.buildingLayer, this.villagerLayer, this.rareLayer, this.fxLayer, this.overlay);
-    app.ticker.add((ticker) => this.tick(ticker.deltaMS));
+    app.ticker.add((ticker) => {
+      this.countFrame(ticker.deltaMS);
+      this.tick(ticker.deltaMS);
+    });
     app.ticker.maxFPS = 30;
 
     this.attachInput();
@@ -238,6 +244,25 @@ export class VillageRenderer {
     this.resizeObserver.observe(this.container);
     document.addEventListener('visibilitychange', this.visibilityHandler);
     this.resize();
+  }
+
+  private frames = 0;
+  private fpsClock = 0;
+  private fps = 0;
+
+  /** Rolling frames-per-second over roughly one second. */
+  getFps(): number {
+    return this.fps;
+  }
+
+  private countFrame(deltaMs: number): void {
+    this.frames += 1;
+    this.fpsClock += deltaMs;
+    if (this.fpsClock >= 1000) {
+      this.fps = (this.frames * 1000) / this.fpsClock;
+      this.frames = 0;
+      this.fpsClock = 0;
+    }
   }
 
   /** Snapshot uses the on-screen canvas so the image keeps the exact framing. */
@@ -312,6 +337,24 @@ export class VillageRenderer {
     const palette = gold
       ? [0xffd66b, 0xfff3c4, 0xf5a623, 0xffffff]
       : [0xbff0d9, 0xffffff, 0xffd3e0];
+    const restY = house.node.y;
+    const restScale = house.node.scale.x;
+    this.actors.push({
+      node: house.node,
+      age: 0,
+      duration: 0.55,
+      persist: true,
+      update: (age) => {
+        const progress = Math.min(1, age / 0.55);
+        const lift = Math.sin(progress * Math.PI);
+        house.node.y = restY - lift * 7;
+        house.node.scale.set(restScale * (1 + lift * 0.05));
+        if (progress >= 1) {
+          house.node.y = restY;
+          house.node.scale.set(restScale);
+        }
+      },
+    });
     for (let i = 0; i < 22; i += 1) {
       const radius = 2.2 + Math.random() * 2.4;
       const node = new Graphics().circle(0, 0, radius).fill(palette[i % palette.length]);
@@ -1249,20 +1292,35 @@ export class VillageRenderer {
   private drawHouse(building: Building, width: number, _baseY: number): Container {
     const palette = PALETTES[this.phase];
     const lang = LANGUAGES[languageKey(building.language)] ?? LANGUAGES.other;
-    const height = 46 + Math.min(building.level, 10) * 4.6;
+    const level = Math.max(0, Math.min(building.level, 12));
+    const tier = houseTier(level);
+    const milestones = houseMilestones(level);
+    const w = width;
+    const h = 44 + Math.min(level, 10) * 4.8 + (tier === 3 ? 7 : tier === 4 ? 14 : 0);
+    const left = -w / 2;
+    const roofHeight = 20 + Math.min(level, 10) * 1.5 + (tier === 4 ? 12 : 0);
+    const roofTop = -h - roofHeight;
     const node = new Container();
     const g = new Graphics();
-    const w = width;
-    const h = height;
-    const left = -w / 2;
-    const roofHeight = 24 + Math.min(building.level, 10) * 1.4;
-    const daylight = !palette.lit;
 
-    // foundation
-    g.roundRect(left - 4, -6, w + 8, 8, 2).fill(0x50493c);
-    // body
+    // ground shadow + stone foundation
+    g.ellipse(0, -1, w * 0.64, 4).fill(0x000000, 0.22);
+    g.roundRect(left - 5, -7, w + 10, 9, 2).fill(0x50493c);
+    g.roundRect(left - 2, -10, w + 4, 3, 1).fill(0x6a6157, 0.9);
+
+    // walls
     g.roundRect(left, -h, w, h, 3).fill(lang.body);
-    // roof / silhouette by language
+    g.rect(left, -h, 3, h).fill(lang.roof, 0.4);
+    g.rect(left + w - 3, -h, 3, h).fill(lang.roof, 0.4);
+    if (tier >= 2) {
+      g.rect(left, -h * 0.52, w, 2).fill(lang.roof, 0.55);
+      g.rect(left + 2, -h * 0.52 - 1.6, w - 4, 1.2).fill(0xffffff, 0.18);
+    }
+    if (tier >= 3) {
+      g.rect(left, -h * 0.79, w, 1.4).fill(lang.roof, 0.45);
+    }
+
+    // roof silhouette keeps the language style
     if (lang.style === 'dome') {
       g.moveTo(left - 5, -h);
       g.arc(0, -h, w / 2 + 5, Math.PI, 0);
@@ -1274,32 +1332,67 @@ export class VillageRenderer {
       g.rect(left + w * 0.62, -h - roofHeight * 1.15, w * 0.16, roofHeight * 0.7).fill(0x6a6157);
       g.rect(left + w * 0.62 - 2, -h - roofHeight * 1.2, w * 0.16 + 4, 4).fill(0x514a42);
     } else if (lang.style === 'wide') {
-      g.poly([left - 9, -h, 0, -h - roofHeight, w / 2 + 9, -h]).fill(lang.roof);
+      g.poly([left - 9, -h, 0, roofTop, w / 2 + 9, -h]).fill(lang.roof);
       g.rect(left - 6, -h - 2, w + 12, 5).fill(0xe0b34c, 0.85);
+      g.rect(left - 6, -h + 3, w + 12, 1.2).fill(0x000000, 0.25);
     } else {
-      g.poly([left - 6, -h, 0, -h - roofHeight, w / 2 + 6, -h]).fill(lang.roof);
+      g.poly([left - 6, -h, 0, roofTop, w / 2 + 6, -h]).fill(lang.roof);
     }
-    // door
+
+    // tier 3 gets an attic room, tier 4 a tower and spire
+    if (tier === 3) {
+      const attic = w * 0.46;
+      g.roundRect(-attic / 2, roofTop - 3, attic, 12, 2).fill(lang.body);
+      g.rect(-attic / 2 + 3, roofTop - 1, attic - 6, 3).fill(lang.roof, 0.55);
+      g.rect(-2.4, roofTop - 2, 4.8, 5).fill(0xffd07a, palette.lit ? 0.95 : 0.45);
+    }
+    if (tier === 4) {
+      g.rect(-w * 0.15, roofTop - 12, w * 0.3, 14).fill(lang.body);
+      g.rect(-w * 0.15, roofTop - 12, w * 0.3, 2).fill(lang.roof, 0.7);
+      g.poly([-w * 0.19, roofTop - 12, 0, roofTop - 34, w * 0.19, roofTop - 12]).fill(lang.roof);
+      g.rect(-0.7, roofTop - 34, 1.4, 8).fill(0xe0b34c, 0.9);
+    }
+
+    // windows: more light as the house grows
+    const windowColor = palette.lit ? 0xffd07a : 0xa8d3e8;
+    const windowAlpha = palette.lit ? 0.96 : 0.72;
+    const columns = houseWindowCount(level);
+    const rows = tier >= 2 ? 2 : 1;
+    const windowSize = Math.max(4.5, w * 0.085);
+    const span = w * 0.7;
+    for (let row = 0; row < rows; row += 1) {
+      const y = row === 0 ? -h + 9 : -h * 0.5 + 3;
+      for (let i = 0; i < columns; i += 1) {
+        const x =
+          columns === 1
+            ? -windowSize / 2
+            : -span / 2 + (span / (columns - 1)) * i - windowSize / 2;
+        g.rect(x - 0.7, y - 0.7, windowSize + 1.4, 1.3).fill(lang.roof, 0.8);
+        g.rect(x, y, windowSize, windowSize).fill(windowColor, windowAlpha);
+        if (palette.lit) {
+          g.rect(x + windowSize * 0.62, y, windowSize * 0.14, windowSize).fill(0x9a6a2e, 0.5);
+        }
+      }
+    }
+    if (palette.lit) {
+      g.circle(0, -h * 0.52, Math.max(14, w * 0.34)).fill(0xffc861, 0.055);
+    }
+
+    // door and porch lamp
     const doorW = Math.max(9, w * 0.16);
     g.roundRect(-doorW / 2, -18, doorW, 18, 1).fill(lang.door);
+    g.rect(-doorW / 2 - 1, -19, doorW + 2, 2).fill(lang.roof, 0.8);
     g.circle(doorW / 4, -9, 1).fill(0xe0b34c);
-    // windows
-    const windowY = -h + Math.max(12, h * 0.22);
-    const windowColor = palette.lit ? 0xffd07a : 0xa8d3e8;
-    const windowAlpha = palette.lit ? 0.95 : 0.75;
-    const windowSize = Math.max(5, w * 0.1);
-    g.rect(left + w * 0.16, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
-    g.rect(left + w * 0.62, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
-    if (building.level >= 3) {
-      g.rect(left + w * 0.4, windowY, windowSize, windowSize).fill(windowColor, windowAlpha);
+    if (palette.lit) {
+      g.circle(-doorW / 2 - 4, -21, 1.8).fill(0xffd98a, 0.95);
+      g.circle(-doorW / 2 - 4, -21, 6).fill(0xffd98a, 0.12);
+      g.ellipse(-doorW / 2 - 4, -2, 8, 2).fill(0xffc861, 0.13);
     }
-    if (!daylight && palette.lit) {
-      g.circle(left + w * 0.5, windowY + windowSize / 2, Math.max(16, w * 0.26)).fill(0xffc861, 0.05);
-    }
+
     // kind-specific facade
     if (building.kind === 'workshop') {
-      g.rect(left + w * 0.74, -h - roofHeight * 0.9, w * 0.12, roofHeight * 0.9).fill(0x5b4a3a);
-      g.rect(left + w * 0.72, -h - roofHeight * 0.98, w * 0.16, 4).fill(0x483a2d);
+      g.rect(left + w * 0.74, roofTop - roofHeight * 0.55, w * 0.12, roofHeight * 0.75).fill(0x5b4a3a);
+      g.rect(left + w * 0.72, roofTop - roofHeight * 0.62, w * 0.16, 4).fill(0x483a2d);
       g.circle(left + w * 0.2, -h * 0.45, Math.max(3, w * 0.06)).fill(0x8a8f99);
       g.circle(left + w * 0.2, -h * 0.45, Math.max(2, w * 0.04)).fill(0x3a3f47);
     } else if (building.kind === 'shop') {
@@ -1312,15 +1405,39 @@ export class VillageRenderer {
       g.rect(ax, ay + 7, awningW, 2).fill(0x7a3a33);
     } else if (building.kind === 'arcade') {
       const signW = w * 0.5;
-      g.roundRect(-signW / 2, -h - roofHeight * 0.42, signW, 9, 3).fill(0x2b2350);
-      g.roundRect(-signW / 2 + 2, -h - roofHeight * 0.42 + 2, signW - 4, 5, 2).fill(0x7bd6ff, 0.9);
+      g.roundRect(-signW / 2, roofTop + roofHeight * 0.55, signW, 9, 3).fill(0x2b2350);
+      g.roundRect(-signW / 2 + 2, roofTop + roofHeight * 0.55 + 2, signW - 4, 5, 2).fill(0x7bd6ff, 0.9);
       g.circle(0, -h * 0.5, Math.max(4, w * 0.07)).fill(0xff7ad9, 0.85);
     }
+
+    // milestone ornaments
+    if (milestones.flag) {
+      const fx = left + w * 0.3;
+      const fy = roofTop - 2;
+      g.rect(fx, fy - 15, 1.3, 15).fill(0x2a2a26, 0.9);
+      g.poly([fx + 1.3, fy - 15, fx + 9, fy - 11.5, fx + 1.3, fy - 8]).fill(0xe0614e);
+    }
+    if (milestones.banner) {
+      const bx = left + 4;
+      const bw = w * 0.28;
+      g.rect(bx, -h * 0.63, bw, 9).fill(lang.roof, 0.95);
+      g.rect(bx + 2, -h * 0.63 + 2.5, bw - 4, 4).fill(0xe0b34c, 0.9);
+    }
+    if (milestones.beacon) {
+      const by = tier === 4 ? roofTop - 34 : roofTop - 6;
+      if (palette.lit) {
+        g.circle(0, by, 13).fill(0xffd66b, 0.14);
+      }
+      g.circle(0, by, 3.2).fill(0xfff0b8, 0.95);
+    }
+
     // level pips
-    const pips = Math.min(building.level, 10);
+    const pips = Math.min(level, 10);
     for (let i = 0; i < pips; i += 1) {
       g.rect(left + 3 + i * 4, -3, 2.4, 2.4).fill(0xf0d27a, 0.9);
     }
+    g.roundRect(-15, 19, 30, 12, 5).fill(0x14170f, 0.62);
+
     node.addChild(g);
 
     const label = new Text({
@@ -1336,17 +1453,18 @@ export class VillageRenderer {
     label.y = 6;
     node.addChild(label);
 
+    const tierColor: Record<HouseTier, number> = { 1: 0xd8cbb2, 2: 0xe0b34c, 3: 0x9fd8ff, 4: 0xffd66b };
     const levelText = new Text({
       text: `Lv.${building.level}`,
       style: {
         fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
         fontSize: 9,
-        fill: 0xe0b34c,
+        fill: tierColor[tier],
         stroke: { color: 0x14170f, width: 3 },
       },
     });
     levelText.anchor.set(0.5, 0);
-    levelText.y = 20;
+    levelText.y = 21;
     node.addChild(levelText);
     return node;
   }
@@ -1538,7 +1656,10 @@ export class VillageRenderer {
         const x = villager.homeX + Math.sin(this.elapsed * villager.speed + villager.phase) * villager.range;
         villager.node.x = x;
         villager.node.scale.x = Math.cos(this.elapsed * villager.speed + villager.phase) >= 0 ? 1 : -1;
-        villager.node.y += Math.sin(this.elapsed * 5 + villager.phase) * 0.05;
+        const stroll = Math.sin(this.elapsed * 0.45 + villager.phase);
+        const pacing = Math.abs(stroll) < 0.22 ? 0 : 1;
+        villager.node.y = villager.baseY + Math.abs(Math.sin(this.elapsed * 5 + villager.phase)) * -0.9 * pacing;
+        villager.node.alpha = pacing === 0 ? 0.92 : 1;
       }
       for (let index = this.sparks.length - 1; index >= 0; index -= 1) {
         const spark = this.sparks[index];
@@ -1561,7 +1682,7 @@ export class VillageRenderer {
         actor.age += deltaMs / 1000;
         actor.update(actor.age);
         if (actor.age >= actor.duration) {
-          actor.node.destroy({ children: true });
+          if (!actor.persist) actor.node.destroy({ children: true });
           this.actors.splice(index, 1);
         }
       }
@@ -1654,6 +1775,7 @@ export class VillageRenderer {
     this.stageRoot.x = -this.scrollX;
   }
 }
+
 
 
 

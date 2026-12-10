@@ -272,6 +272,18 @@ const renderer = new VillageRenderer(scene, canvas, {
   },
 });
 
+if (import.meta.env.DEV) {
+  const chip = document.createElement("div");
+  chip.id = "perf-chip";
+  chip.className = "perf-chip";
+  chip.textContent = "fps --";
+  document.body.append(chip);
+  window.setInterval(() => {
+    const fps = renderer.getFps();
+    chip.textContent = `${fps.toFixed(0)} fps / ${(1000 / Math.max(1, fps)).toFixed(1)} ms`;
+  }, 1000);
+}
+
 const panel = new Panel($("#panel"), $("#panel-title"), $("#panel-body"), {
   setOpen(open) {
     void api.setPanelOpen(open).catch(() => undefined);
