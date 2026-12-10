@@ -355,6 +355,15 @@ fn seed_secondary_events(
             Some(number),
             ts,
         )?;
+        crate::stories::record(
+            conn,
+            "demo",
+            Some(repo_id),
+            "completion",
+            "完成式",
+            &format!("PR #{number} 改善PRをマージ"),
+            ts,
+        )?;
     }
 
     let issues = (commits / 260).max(1);
@@ -375,6 +384,15 @@ fn seed_secondary_events(
             Some(number),
             ts,
         )?;
+        crate::stories::record(
+            conn,
+            "demo",
+            Some(repo_id),
+            "bugfix",
+            "バグ退治",
+            &format!("#{number} 不具合を修正"),
+            ts,
+        )?;
     }
 
     let releases = (commits / 700).min(3);
@@ -393,6 +411,15 @@ fn seed_secondary_events(
             rewards.release,
             Some(&format!("v0.{}.0", i + 1)),
             None,
+            ts,
+        )?;
+        crate::stories::record(
+            conn,
+            "demo",
+            Some(repo_id),
+            "festival",
+            "祭り",
+            &format!("v0.{}.0 を公開", i + 1),
             ts,
         )?;
     }

@@ -1594,6 +1594,16 @@ pub async fn sync_now(app: AppHandle) -> AppResult<SyncReport> {
 }
 
 #[tauri::command]
+pub fn story_list(app: AppHandle) -> AppResult<Vec<crate::stories::StoryView>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    let Some(account) = active_account(&conn)? else {
+        return Ok(Vec::new());
+    };
+    crate::stories::list(&conn, &account, 20)
+}
+
+#[tauri::command]
 pub fn public_settings(app: AppHandle) -> AppResult<PublicSettings> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);

@@ -30,6 +30,7 @@ import type {
   RepoOption,
   Quest,
   SetupStatus,
+  Story,
   PublicSettings,
   VillageState,
 } from "./types";
@@ -48,6 +49,34 @@ export interface PanelHooks {
 }
 
 type Child = Node | string | null | undefined;
+
+const STORY_LABELS: Record<string, string> = {
+  settle: "開拓",
+  completion: "完成式",
+  festival: "祭り",
+  bugfix: "バグ退治",
+};
+
+function storyRow(story: Story): HTMLElement {
+  return h(
+    "div",
+    { class: "story-row", "data-kind": story.kind },
+    h("span", { class: "story-kind" }, STORY_LABELS[story.kind] ?? "できごと"),
+    h(
+      "div",
+      { class: "story-body" },
+      h("strong", {}, story.title),
+      story.repository ? h("span", { class: "story-repo" }, story.repository) : null,
+      story.detail ? h("span", { class: "story-detail" }, story.detail) : null,
+    ),
+    h(
+      "span",
+      { class: "story-meta" },
+      story.count > 1 ? `×${story.count}・` : "",
+      relativeTime(story.lastAt),
+    ),
+  );
+}
 
 function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -1295,6 +1324,7 @@ export class Panel {
     agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addJob, addRepo, add));
     sections.push(agentsCard);
     sections.push(this.agentStatsCard(state));
+    sections.push(this.storyCard());
     sections.push(this.publicCard());
     sections.push(this.agentToolsCard(state));
 
@@ -1871,6 +1901,36 @@ export class Panel {
         ),
       );
     }
+    return card;
+  }
+
+  private storyCard(): HTMLElement {
+    const card = h(
+      "section",
+      { class: "card" },
+      h("h3", {}, "村の年代記"),
+      h(
+        "p",
+        { class: "muted" },
+        "新しいリポジトリは開拓、PRのマージは完成式、リリースは祭り、バグ修正ラベル付きのIssueはバグ退治として残ります。同じ種類が短時間に続いたときは件数をまとめます。",
+      ),
+    );
+    const list = h("div", { class: "story-list" });
+    list.append(h("p", { class: "field-hint" }, "読み込み中…"));
+    card.append(list);
+    void api
+      .storyList()
+      .then((stories) => {
+        list.replaceChildren();
+        if (stories.length === 0) {
+          list.append(h("p", { class: "field-hint" }, "まだ物語はありません。同期すると村の歩みが残ります。"));
+          return;
+        }
+        for (const story of stories) list.append(storyRow(story));
+      })
+      .catch(() => {
+        list.replaceChildren(h("p", { class: "field-hint" }, "年代記を読み込めませんでした。"));
+      });
     return card;
   }
 

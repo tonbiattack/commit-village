@@ -1829,3 +1829,31 @@ label.toggle input:checked::after {
 .agent-job {
   max-width: 110px;
 }
+
+/* 村の年代記 --------------------------------------------------------------- */
+.story-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.story-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+}
+.story-kind {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+}
+.story-row[data-kind="completion"] .story-kind { background: rgba(122, 208, 148, 0.18); color: #9fdbb3; }
+.story-row[data-kind="festival"] .story-kind { background: rgba(238, 194, 112, 0.2); color: #f0cd86; }
+.story-row[data-kind="bugfix"] .story-kind { background: rgba(216, 128, 128, 0.2); color: #e8a3a3; }
+.story-row[data-kind="settle"] .story-kind { background: rgba(126, 164, 224, 0.2); color: #a9c2ea; }
+.story-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.story-body strong { font-size: 13px; }
+.story-repo { font-size: 11px; opacity: 0.72; }
+.story-detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.story-meta { flex: 0 0 auto; font-size: 11px; color: var(--muted); white-space: nowrap; }

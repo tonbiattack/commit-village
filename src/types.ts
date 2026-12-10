@@ -267,6 +267,18 @@ export interface AgentStat {
   busy: number[];
 }
 
+/** A chronicle entry derived from GitHub activity. */
+export interface Story {
+  id: number;
+  kind: "settle" | "completion" | "festival" | "bugfix" | string;
+  title: string;
+  detail: string | null;
+  count: number;
+  firstAt: number;
+  lastAt: number;
+  repository: string | null;
+}
+
 /** Extra plots bought with gold. */
 export interface Land {
   plots: number;
