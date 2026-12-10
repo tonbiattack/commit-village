@@ -557,6 +557,16 @@ export class Panel {
     );
     sections.push(displayCard);
 
+    // Notifications --------------------------------------------------------
+    const notifyCard = h("section", { class: "card" }, h("h3", {}, "通知"));
+    notifyCard.append(
+      checkbox("デイリーボーナス", state.settings.notifyDailyBonus, (checked) => void this.updateSetting("notify_daily_bonus", checked)),
+      checkbox("レベルアップ", state.settings.notifyLevelUp, (checked) => void this.updateSetting("notify_level_up", checked)),
+      checkbox("クエスト達成", state.settings.notifyQuestReady, (checked) => void this.updateSetting("notify_quest_ready", checked)),
+      h("p", { class: "hint" }, "Windows の通知として表示されます。集中したいときは個別にオフにできます。"),
+    );
+    sections.push(notifyCard);
+
     // Balance --------------------------------------------------------------
     const balanceCard = h("section", { class: "card" }, h("h3", {}, "ゲームバランス"));
     const presetRow = h("div", { class: "preset-row" });

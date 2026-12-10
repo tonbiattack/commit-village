@@ -115,6 +115,9 @@ pub struct PublicSettings {
     pub time_of_day: String,
     pub season: String,
     pub weather: String,
+    pub notify_daily_bonus: bool,
+    pub notify_level_up: bool,
+    pub notify_quest_ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -425,7 +428,15 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         time_of_day: raw_or(settings, "time_of_day", "auto"),
         season: raw_or(settings, "season", "auto"),
         weather: raw_or(settings, "weather", "auto"),
+        notify_daily_bonus: notify_enabled(settings, "notify_daily_bonus"),
+        notify_level_up: notify_enabled(settings, "notify_level_up"),
+        notify_quest_ready: notify_enabled(settings, "notify_quest_ready"),
     }
+}
+
+/// Notifications default to on: only an explicit "false" turns them off.
+fn notify_enabled(settings: &Settings, key: &str) -> bool {
+    settings.raw(key) != "false"
 }
 
 fn raw_or(settings: &Settings, key: &str, fallback: &str) -> String {
