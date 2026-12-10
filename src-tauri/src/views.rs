@@ -216,6 +216,8 @@ pub struct PublicSettings {
     pub demo_mode: bool,
     pub onboarding_done: bool,
     pub sound: bool,
+    /// When true, villagers sparkle as their adapters report token usage.
+    pub token_effects: bool,
     pub window_height: i64,
     pub balance_preset: String,
     pub time_of_day: String,
@@ -611,6 +613,7 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         demo_mode: settings.bool("demo_mode"),
         onboarding_done: settings.bool("onboarding_done"),
         sound: settings.bool("sound"),
+        token_effects: settings.bool("token_effects"),
         window_height: settings.i64("window_height"),
         balance_preset: if settings.raw("balance_preset").is_empty() {
             "standard".to_string()

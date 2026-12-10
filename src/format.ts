@@ -11,6 +11,17 @@ function trimZero(value: number): string {
   return value.toFixed(1).replace(/\.0$/, '');
 }
 
+/** Compact token counts: 950, 12.3k, 1.4M. */
+export function formatTokens(value: number): string {
+  const tokens = Math.max(0, Math.round(value));
+  if (tokens < 1_000) return String(tokens);
+  if (tokens < 1_000_000) {
+    const thousands = tokens / 1_000;
+    return `${thousands < 100 ? thousands.toFixed(1).replace(/\.0$/, '') : Math.round(thousands)}k`;
+  }
+  return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
 export function formatGold(value: number): string {
   return compactNumber(value);
 }

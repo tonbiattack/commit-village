@@ -558,7 +558,7 @@ fn apply_add_agent(
         params![account_id, name, status, repository_id, crate::now_ts()],
     )?;
     let id = conn.last_insert_rowid();
-    crate::agent_stats::record(conn, account_id, id, status, crate::now_ts())?;
+    crate::agent_stats::record(conn, account_id, id, status, crate::now_ts(), 0)?;
     Ok(())
 }
 
@@ -581,7 +581,7 @@ fn apply_update_agent(conn: &Connection, account_id: &str, id: i64, status: &str
         params![id, account_id, status],
     )?;
     if previous != status {
-        crate::agent_stats::record(conn, account_id, id, status, crate::now_ts())?;
+        crate::agent_stats::record(conn, account_id, id, status, crate::now_ts(), 0)?;
     }
     Ok(())
 }

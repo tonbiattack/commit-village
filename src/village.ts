@@ -165,6 +165,9 @@ export class VillageRenderer {
   private knownOpen = 0;
   private knownPurchased = 0;
   private sparks: Spark[] = [];
+  /** Last observed token totals, so a burst only fires for new usage. */
+  private tokenTotals = new Map<number, number>();
+  private tokenSeeded = false;
   private tint: SeasonalTint = seasonalTint(seasonOf(new Date().getMonth() + 1));
   private phase: DayPhase = dayPhase(new Date().getHours());
   private season: Season = seasonOf(new Date().getMonth() + 1);
@@ -259,6 +262,46 @@ export class VillageRenderer {
     this.clickThrough = state.settings.clickThrough;
     this.app && (this.app.ticker.maxFPS = this.lowPower ? 15 : 30);
     this.rebuild();
+    this.emitTokenBursts(state);
+  }
+
+  /** Sparkles above an agent when its adapter reports new token usage. */
+  private emitTokenBursts(state: VillageState): void {
+    if (!this.app || !this.animations || this.lowPower) return;
+    if (!state.settings.tokenEffects) return;
+    if (!this.tokenSeeded) {
+      for (const stat of state.agentStats) {
+        this.tokenTotals.set(stat.agentId, stat.tokensToday);
+      }
+      this.tokenSeeded = true;
+      return;
+    }
+    if (this.sparks.length >= 80) return;
+    for (const stat of state.agentStats) {
+      const previous = this.tokenTotals.get(stat.agentId) ?? 0;
+      this.tokenTotals.set(stat.agentId, stat.tokensToday);
+      const delta = stat.tokensToday - previous;
+      if (delta <= 0) continue;
+      const agent = this.agents.find((entry) => entry.id === stat.agentId);
+      if (!agent) continue;
+      const count = Math.min(10, 2 + Math.floor(Math.log10(delta + 1)));
+      for (let i = 0; i < count; i += 1) {
+        const node = new Graphics()
+          .circle(0, 0, 1.4 + Math.random())
+          .fill(i % 2 === 0 ? 0xffd66b : 0xfff3c4);
+        node.x = agent.node.x + (Math.random() - 0.5) * 16;
+        node.y = agent.node.y - 18 + (Math.random() - 0.5) * 6;
+        this.fxLayer.addChild(node);
+        this.sparks.push({
+          node,
+          vx: (Math.random() - 0.5) * 16,
+          vy: -26 - Math.random() * 26,
+          life: 0,
+          maxLife: 0.8 + Math.random() * 0.5,
+          spin: 0,
+        });
+      }
+    }
   }
 
   /** Sparkles above one house: used for level-ups and reward payouts. */

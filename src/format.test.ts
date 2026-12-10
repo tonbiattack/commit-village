@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compactNumber, dayPhase, languageKey, levelProgress, relativeTime, truncate } from './format';
+import { compactNumber, dayPhase, formatTokens, languageKey, levelProgress, relativeTime, truncate } from './format';
 
 describe('compactNumber', () => {
   it('keeps small numbers exact', () => {
@@ -56,5 +56,16 @@ describe('truncate', () => {
   it('adds an ellipsis', () => {
     expect(truncate('commit-village', 6)).toBe('commi…');
     expect(truncate('short', 10)).toBe('short');
+  });
+});
+
+describe('formatTokens', () => {
+  it('uses compact units', () => {
+    expect(formatTokens(0)).toBe('0');
+    expect(formatTokens(950)).toBe('950');
+    expect(formatTokens(1_200)).toBe('1.2k');
+    expect(formatTokens(12_000)).toBe('12k');
+    expect(formatTokens(1_400_000)).toBe('1.4M');
+    expect(formatTokens(-5)).toBe('0');
   });
 });
