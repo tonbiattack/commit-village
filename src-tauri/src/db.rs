@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS event_state (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 24;
+pub const SCHEMA_VERSION: i64 = 25;
 
 pub const SCHEMA_V24: &str = r#"
 -- The village chronicle: short stories derived from GitHub activity. Only
@@ -139,6 +139,49 @@ CREATE TABLE IF NOT EXISTS village_stories (
 );
 CREATE INDEX IF NOT EXISTS idx_village_stories_account
     ON village_stories(account_id, last_at DESC);
+"#;
+
+pub const SCHEMA_V25: &str = r#"
+-- Idle roguelike expeditions. A run is planned at start and advanced lazily;
+-- the log keeps short lines only and rewards are granted once at settlement.
+CREATE TABLE IF NOT EXISTS expeditions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id      TEXT NOT NULL,
+    destination     TEXT NOT NULL,
+    policy          TEXT NOT NULL,
+    party           TEXT NOT NULL,
+    seed            INTEGER NOT NULL,
+    started_at      INTEGER NOT NULL,
+    ends_at         INTEGER NOT NULL,
+    step            INTEGER NOT NULL DEFAULT 0,
+    status          TEXT NOT NULL DEFAULT 'running',
+    outcome         TEXT,
+    reward_gold     INTEGER NOT NULL DEFAULT 0,
+    reward_material TEXT,
+    reward_qty      INTEGER NOT NULL DEFAULT 0,
+    settled_at      INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_expeditions_running
+    ON expeditions(account_id) WHERE status = 'running';
+CREATE TABLE IF NOT EXISTS expedition_log (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    expedition_id INTEGER NOT NULL,
+    at            INTEGER NOT NULL,
+    text          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_expedition_log_run
+    ON expedition_log(expedition_id, id);
+CREATE TABLE IF NOT EXISTS expedition_materials (
+    account_id TEXT NOT NULL,
+    material   TEXT NOT NULL,
+    qty        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, material)
+);
+CREATE TABLE IF NOT EXISTS expedition_gear (
+    account_id TEXT NOT NULL,
+    item       TEXT NOT NULL,
+    PRIMARY KEY (account_id, item)
+);
 "#;
 
 pub const SCHEMA_V23: &str = r#"-- Villager careers. Experience and jobs are cosmetic; retiring keeps the row so
@@ -515,6 +558,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 24 {
         conn.execute_batch(SCHEMA_V24)?;
+    }
+    if version < 25 {
+        conn.execute_batch(SCHEMA_V25)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

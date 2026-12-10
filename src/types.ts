@@ -279,6 +279,54 @@ export interface Story {
   repository: string | null;
 }
 
+/** Idle roguelike expeditions. */
+export interface ExpeditionLogLine {
+  at: number;
+  text: string;
+}
+
+export interface ExpeditionRun {
+  id: number;
+  destination: string;
+  policy: string;
+  party: string[];
+  status: "running" | "done";
+  startedAt: number;
+  endsAt: number;
+  step: number;
+  log: ExpeditionLogLine[];
+  outcome: "success" | "failure" | null;
+  rewardGold: number | null;
+  rewardMaterial: string | null;
+  rewardQty: number | null;
+}
+
+export interface ExpeditionDestination {
+  id: string;
+  duration: number;
+}
+
+export interface ExpeditionPolicy {
+  id: string;
+  rewardPercent: number;
+  power: number;
+}
+
+export interface ExpeditionGear {
+  id: string;
+  cost: number;
+  power: number;
+}
+
+export interface ExpeditionState {
+  run: ExpeditionRun | null;
+  materials: Record<string, number>;
+  gear: string[];
+  destinations: ExpeditionDestination[];
+  policies: ExpeditionPolicy[];
+  gearShop: ExpeditionGear[];
+}
+
 /** Extra plots bought with gold. */
 export interface Land {
   plots: number;

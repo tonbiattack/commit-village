@@ -18,6 +18,7 @@ import type {
   PublicSnapshot,
   Snapshot,
   Story,
+  ExpeditionState,
   SyncReport,
   TokenReport,
   VillageState,
@@ -104,6 +105,10 @@ export const adoptNewRepositories = (ids: number[]) =>
 export const growthHistory = (days?: number) =>
   invoke<Snapshot[]>('growth_history', { days: days ?? null });
 export const storyList = () => invoke<Story[]>('story_list');
+export const expeditionState = () => invoke<ExpeditionState>('expedition_state');
+export const expeditionStart = (party: number[], destination: string, policy: string, gear: string[]) =>
+  invoke<void>('expedition_start', { party, destination, policy, gear });
+export const expeditionBuyGear = (item: string) => invoke<void>('expedition_buy_gear', { item });
 export const publicSnapshot = () => invoke<PublicSnapshot>('public_snapshot');
 export const savePublicSnapshot = () => invoke<string>('save_public_snapshot');
 export const saveVillageImage = (dataBase64: string) =>
@@ -192,6 +197,9 @@ export const api = {
   testAgentTool,
   growthHistory,
   storyList,
+  expeditionState,
+  expeditionStart,
+  expeditionBuyGear,
   publicSnapshot,
   savePublicSnapshot,
   saveVillageImage,
