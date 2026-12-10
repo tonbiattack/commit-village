@@ -209,6 +209,15 @@ pub struct VillageView {
     pub active: bool,
 }
 
+/// Extra land bought with gold; the strip draws one plot per unit.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LandView {
+    pub plots: i64,
+    pub max: i64,
+    pub next_cost: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageState {
@@ -250,6 +259,7 @@ pub struct VillageState {
     pub backfill: Option<crate::backfill::BackfillView>,
     /// Selected window for explicit backfills, in days.
     pub backfill_days: i64,
+    pub land: LandView,
     pub generated_at: i64,
 }
 
@@ -732,6 +742,14 @@ pub fn build_state(
             selected_repositories,
             available_repositories,
         },
+        land: LandView {
+            plots: crate::game::land_plots(conn, account_id)?,
+            max: crate::game::LAND_MAX_PLOTS,
+            next_cost: {
+                let plots = crate::game::land_plots(conn, account_id)?;
+                (plots < crate::game::LAND_MAX_PLOTS).then(|| crate::game::land_cost(plots))
+            },
+        },
         settings: public_settings(&settings),
         decorations,
         catalog,
@@ -852,6 +870,11 @@ pub fn empty_state(
             rate_reset_at: runtime.rate.map(|rate| rate.reset_at),
             selected_repositories: 0,
             available_repositories: 0,
+        },
+        land: LandView {
+            plots: 0,
+            max: crate::game::LAND_MAX_PLOTS,
+            next_cost: Some(crate::game::land_cost(0)),
         },
         settings: public_settings(&settings),
         decorations: Vec::new(),

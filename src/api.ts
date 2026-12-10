@@ -35,6 +35,7 @@ export const updateSettings = (patch: Partial<PublicSettings>) =>
 export const setDemoMode = (enabled: boolean) =>
   invoke<void>('set_demo_mode', { enabled });
 export const upgradeFacility = (id: string) => invoke<VillageState>('upgrade_facility', { id });
+export const buyLand = () => invoke<VillageState>('buy_land');
 
 export const prestige = () => invoke<VillageState>('prestige');
 
@@ -143,6 +144,7 @@ export const api = {
   buyDecoration,
   prestige,
   upgradeFacility,
+  buyLand,
   createVillage,
   renameVillage,
   deleteVillage,

@@ -162,6 +162,7 @@ export class VillageRenderer {
   private plotXs: number[] = [];
   private knownBuildings = 0;
   private knownOpen = 0;
+  private knownPurchased = 0;
   private sparks: Spark[] = [];
   private tint: SeasonalTint = seasonalTint(seasonOf(new Date().getMonth() + 1));
   private phase: DayPhase = dayPhase(new Date().getHours());
@@ -566,8 +567,10 @@ export class VillageRenderer {
     this.villagers = [];
     const previousBuildings = this.knownBuildings;
     const previousOpen = this.knownOpen;
+    const previousPurchased = this.knownPurchased;
     this.knownBuildings = this.state.buildings.length;
     this.knownOpen = openPlotCount(this.state.buildings);
+    this.knownPurchased = this.state.land?.plots ?? 0;
     this.layout();
     if (this.animations && previousBuildings > 0) {
       if (this.state.buildings.length > previousBuildings) {
@@ -577,6 +580,10 @@ export class VillageRenderer {
       }
       if (this.knownOpen > previousOpen) {
         const x = this.plotXs[Math.max(0, this.knownOpen - 1)];
+        if (x !== undefined) this.spawnFogPuffs(x, this.sceneHeight * 0.62 + 12);
+      }
+      if (this.knownPurchased > previousPurchased) {
+        const x = this.plotXs[BASE_PLOTS + this.knownOpen + previousPurchased];
         if (x !== undefined) this.spawnFogPuffs(x, this.sceneHeight * 0.62 + 12);
       }
     }
@@ -899,7 +906,7 @@ export class VillageRenderer {
     }
   }
 
-  private drawPlot(x: number, baseY: number, open: boolean, index: number): void {
+  private drawPlot(x: number, baseY: number, open: boolean, index: number, text?: string): void {
     const width = PLOT_WIDTH;
     const height = 78;
     const top = baseY - height + 12;
@@ -923,7 +930,7 @@ export class VillageRenderer {
       g.circle(-2, top + 60, 12).fill(0x353e52, 0.2);
     }
     const label = new Text({
-      text: open ? '新しい区画' : '？',
+      text: text ?? (open ? '新しい区画' : '？'),
       style: {
         fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
         fontSize: open ? 9 : 14,
@@ -964,7 +971,7 @@ export class VillageRenderer {
     const total = widths.length
       ? widths.reduce((sum, w) => sum + w + 26, 0) - 26
       : 0;
-    const span = plotSpan(totalPlotCount(buildings));
+    const span = plotSpan(totalPlotCount(buildings, this.state?.land?.plots ?? 0));
     const block = total + (buildings.length ? 26 : 0) + span;
     const base = Math.max(block, width - 48);
     let content = base;
@@ -1027,7 +1034,8 @@ export class VillageRenderer {
     const contentWidth = this.contentWidth;
     this.maxScroll = Math.max(0, contentWidth - width + 48);
     const open = openPlotCount(buildings);
-    const plots = BASE_PLOTS + open;
+    const purchased = this.state.land?.plots ?? 0;
+    const plots = BASE_PLOTS + open + purchased;
     const span = plotSpan(plots);
     const block = total + (buildings.length ? gap : 0) + span;
     this.plotXs = [];
@@ -1073,7 +1081,9 @@ export class VillageRenderer {
     for (let index = 0; index < plots; index += 1) {
       const plotX = plotStart + index * (PLOT_WIDTH + PLOT_GAP);
       this.plotXs.push(plotX);
-      this.drawPlot(plotX, baseY, index < open, index);
+      const plotLabel =
+        index < open ? '新しい区画' : index < open + purchased ? '土地' : '？';
+      this.drawPlot(plotX, baseY, index < open + purchased, index, plotLabel);
     }
     this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
     this.stageRoot.x = -this.scrollX;

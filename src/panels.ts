@@ -796,6 +796,40 @@ export class Panel {
     }
     sections.push(facilityCard);
 
+    // Land -----------------------------------------------------------------
+    const landCard = h("section", { class: "card" }, h("h3", {}, "土地"));
+    landCard.append(
+      h(
+        "p",
+        { class: "muted" },
+        "村の外側に区画を広げます（" +
+          state.land.plots +
+          " / " +
+          state.land.max +
+          "）。購入した区画は村の右端に並びます。",
+      ),
+    );
+    if (state.land.nextCost === null) {
+      landCard.append(h("p", { class: "muted" }, "すべての区画を購入済みです。"));
+    } else {
+      const cost = state.land.nextCost;
+      const buy = button("土地を購入 " + cost + "G", () => {
+        void this.run(async () => {
+          try {
+            await api.buyLand();
+            this.hooks.toast("土地を購入しました");
+            await this.hooks.refresh();
+            await this.reload();
+          } catch (error) {
+            this.hooks.toast(api.errorMessage(error), "error");
+          }
+        });
+      });
+      buy.disabled = state.wallet.gold < cost;
+      landCard.append(buy);
+    }
+    sections.push(landCard);
+
     // Scenery --------------------------------------------------------------
     const sceneryCard = h("section", { class: "card" }, h("h3", {}, "景観"));
     const pickScenery = (patch: { timeOfDay?: string; season?: string; weather?: string }) => {

@@ -10,6 +10,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     hasToken: false,
     villages: [],
     activeVillage: 0,
+    land: { plots: 0, max: 4, nextCost: 600 },
     villageRepositories: [],
     buildings: [
       {

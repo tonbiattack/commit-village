@@ -33,7 +33,15 @@ CREATE TABLE IF NOT EXISTS quest_claims (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_V15: &str = r#"
+CREATE TABLE IF NOT EXISTS village_land (
+    account_id  TEXT PRIMARY KEY,
+    plots       INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+pub const SCHEMA_VERSION: i64 = 15;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -354,6 +362,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 14 {
         conn.execute_batch(SCHEMA_V14)?;
+    }
+    if version < 15 {
+        conn.execute_batch(SCHEMA_V15)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {
