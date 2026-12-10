@@ -25,6 +25,7 @@ mod prs;
 mod public_view;
 mod quests;
 mod rare;
+mod relations;
 mod seasons;
 mod secrets;
 mod settings;

@@ -1688,6 +1688,42 @@ label.toggle input:checked::after {
 }
 
 /* Agent activity stats ------------------------------------------------ */
+.relation-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.relation-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.relation-tier {
+  font-size: 0.78rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.relation-tier.friends { color: var(--good); border-color: var(--good); }
+.relation-tier.close { color: var(--accent); border-color: var(--accent); }
+.relation-meter {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-1);
+  overflow: hidden;
+}
+.relation-meter span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--good), var(--accent));
+}
+
 .agent-stat {
   display: flex;
   flex-direction: column;

@@ -251,6 +251,19 @@ export interface Agent {
   career: CareerEntry[];
 }
 
+/** Two villagers who look after the same repository. */
+export interface VillagerRelation {
+  aId: number;
+  aName: string;
+  bId: number;
+  bName: string;
+  repository: string;
+  /** 0..100, derived from both villagers' levels and recent activity. */
+  affinity: number;
+  tier: "acquaintance" | "friends" | "close";
+  event: string;
+}
+
 /** Per-agent activity summary derived from status changes (seconds). */
 export interface AgentStat {
   agentId: number;
@@ -474,6 +487,7 @@ export interface VillageState {
   achievements: Achievement[];
   rare: RareVillager[];
   agents: Agent[];
+  relations: VillagerRelation[];
   agentStats: AgentStat[];
   quests: Quest[];
   prestige: Prestige;
