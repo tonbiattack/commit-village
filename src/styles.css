@@ -1293,3 +1293,88 @@ label.toggle input:checked::after {
 .rare-hint { font-size: 10px; color: var(--muted); }
 .rare-tag { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); color: var(--muted); }
 .rarity-legendary .rare-tag { color: #f0c05a; border-color: rgba(240, 192, 90, 0.5); }
+
+.quests-card .quest-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.quest-group h4 {
+  margin: 0 0 2px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
+.quest-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.quest-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.quest-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.quest-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quest-reward {
+  color: #8a6b2f;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.quest-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(60, 50, 40, 0.12);
+  overflow: hidden;
+}
+.quest-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8fbf7a, #e2b45a);
+  transition: width 0.3s ease;
+}
+.quest-progress {
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+.quest-done {
+  font-size: 11px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.periods {
+  display: flex;
+  gap: 16px;
+  margin-top: 10px;
+}
+.period {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.period strong {
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+.period span {
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+.chart-value {
+  font-size: 9px;
+  color: var(--ink-faint);
+}

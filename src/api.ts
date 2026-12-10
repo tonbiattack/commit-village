@@ -53,6 +53,7 @@ export const setVillageRepositories = (id: number, repositoryIds: number[]) =>
 
 export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
+export const claimQuest = (id: string) => invoke<VillageState>('claim_quest', { id });
 export const setScenery = (timeOfDay: string, season: string, weather: string) =>
   invoke<VillageState>('set_scenery', { timeOfDay, season, weather });
 
@@ -114,6 +115,7 @@ export const api = {
   saveToken,
   checkTokenPermissions,
   claimDailyBonus,
+  claimQuest,
   setScenery,
   setBackfillDays,
   backfillHistory,

@@ -230,6 +230,20 @@ export interface RareVillager {
   source: string | null;
 }
 
+export type QuestPeriod = "daily" | "weekly";
+
+export interface Quest {
+  id: string;
+  title: string;
+  period: QuestPeriod;
+  periodLabel: string;
+  target: number;
+  progress: number;
+  reward: number;
+  claimed: boolean;
+  periodKey: string;
+}
+
 export interface VillageState {
   account: Account | null;
   demo: boolean;
@@ -245,6 +259,7 @@ export interface VillageState {
   achievements: Achievement[];
   rare: RareVillager[];
   agents: Agent[];
+  quests: Quest[];
   prestige: Prestige;
   facilities: Facility[];
   villages: Village[];

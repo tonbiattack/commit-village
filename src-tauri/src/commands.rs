@@ -15,6 +15,7 @@ use crate::game;
 use crate::github::{GitHubApi, GitHubHttp, RateLimit};
 use crate::kinds;
 use crate::panel;
+use crate::quests;
 use crate::rare;
 use crate::secrets;
 use crate::settings::Settings;
@@ -1214,6 +1215,32 @@ pub fn claim_daily_bonus(app: AppHandle) -> AppResult<DailyBonus> {
         notify(&app);
     }
     Ok(bonus)
+}
+
+/// Claims one daily/weekly quest. The reward is keyed by quest + local period,
+/// so paying twice for the same period is impossible even after a re-sync.
+#[tauri::command]
+pub fn claim_quest(app: AppHandle, id: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    let now = crate::now_ts();
+    {
+        let conn = lock(&state.db);
+        let demo_mode = is_demo(&conn)?;
+        drop(conn);
+        if demo_mode {
+            ensure_demo_connection(&state)?;
+            let guard = lock(&state.demo);
+            let conn = guard.as_ref().expect("demo connection");
+            quests::claim(conn, "demo", &id, now)?;
+        } else {
+            let conn = lock(&state.db);
+            let account = active_account(&conn)?
+                .ok_or_else(|| AppError::msg("先にGitHubアカウントを設定してください"))?;
+            quests::claim(&conn, &account, &id, now)?;
+        }
+    }
+    notify(&app);
+    collect_state_inner(&state)
 }
 
 pub(crate) fn run_sync(app: &AppHandle) -> AppResult<SyncReport> {

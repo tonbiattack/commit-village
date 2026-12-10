@@ -22,7 +22,18 @@ ALTER TABLE villager_agents ADD COLUMN activity REAL NOT NULL DEFAULT 0;
 ALTER TABLE villager_agents ADD COLUMN last_event_at INTEGER NOT NULL DEFAULT 0;
 "#;
 
-pub const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_V14: &str = r#"
+CREATE TABLE IF NOT EXISTS quest_claims (
+    account_id  TEXT NOT NULL,
+    quest_id    TEXT NOT NULL,
+    period_key  TEXT NOT NULL,
+    claimed_at  INTEGER NOT NULL,
+    reward      INTEGER NOT NULL,
+    PRIMARY KEY (account_id, quest_id, period_key)
+);
+"#;
+
+pub const SCHEMA_VERSION: i64 = 14;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -340,6 +351,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 13 {
         conn.execute_batch(SCHEMA_V13)?;
+    }
+    if version < 14 {
+        conn.execute_batch(SCHEMA_V14)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

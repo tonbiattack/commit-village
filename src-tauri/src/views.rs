@@ -233,6 +233,8 @@ pub struct VillageState {
     /// Named villager agents the user registered. Empty means "no agents";
     /// the village then behaves exactly as before.
     pub agents: Vec<AgentView>,
+    /// Daily and weekly goals.
+    pub quests: Vec<QuestView>,
     pub prestige: PrestigeView,
     pub facilities: Vec<FacilityView>,
     /// Villages owned by the account, oldest first.
@@ -292,6 +294,46 @@ pub struct AgentView {
     /// Decayed event count: higher means the agent has been busy recently.
     pub activity: f64,
     pub last_event_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestView {
+    pub id: String,
+    pub title: String,
+    /// "daily" or "weekly".
+    pub period: String,
+    pub period_label: String,
+    pub target: i64,
+    pub progress: i64,
+    pub reward: i64,
+    pub claimed: bool,
+    pub period_key: String,
+}
+
+/// Daily and weekly goals plus their progress in the current period.
+pub fn quests(conn: &Connection, account_id: &str, now: i64) -> AppResult<Vec<QuestView>> {
+    crate::quests::QUESTS
+        .iter()
+        .map(|def| {
+            let key = def.period.key(now);
+            Ok(QuestView {
+                id: def.id.to_string(),
+                title: def.title.to_string(),
+                period: match def.period {
+                    crate::quests::Period::Daily => "daily",
+                    crate::quests::Period::Weekly => "weekly",
+                }
+                .to_string(),
+                period_label: def.period.label().to_string(),
+                target: def.target,
+                progress: crate::quests::progress(conn, account_id, def, now)?,
+                reward: def.reward,
+                claimed: crate::quests::claimed(conn, account_id, def.id, &key)?,
+                period_key: key,
+            })
+        })
+        .collect()
 }
 
 pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> {
@@ -688,6 +730,7 @@ pub fn build_state(
         recent_events,
         new_repositories,
         agents,
+        quests: quests(conn, account_id, now)?,
         prestige: prestige_view(conn, account_id)?,
         facilities: facilities(conn, account_id)?,
         villages,
@@ -807,6 +850,7 @@ pub fn empty_state(
         recent_events: Vec::new(),
         new_repositories: Vec::new(),
         agents: Vec::new(),
+        quests: Vec::new(),
         prestige: PrestigeView {
             count: 0,
             renown: 0,

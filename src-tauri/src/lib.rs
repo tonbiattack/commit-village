@@ -11,6 +11,7 @@ mod game;
 mod github;
 mod kinds;
 mod panel;
+mod quests;
 mod rare;
 mod secrets;
 mod settings;
@@ -103,6 +104,7 @@ pub fn run() {
             commands::backfill_history,
             commands::save_village_image,
             commands::claim_daily_bonus,
+            commands::claim_quest,
             commands::sync_now,
             commands::public_settings,
             commands::active_account_view,
