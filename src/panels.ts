@@ -1,3 +1,5 @@
+let toolPreview = "";
+
 import * as api from "./api";
 import { formatGold, formatRate, languageLabel, levelProgress, relativeTime } from "./format";
 import { AGENT_STATUSES, agentStatusLabel } from "./agents";
@@ -1118,6 +1120,7 @@ export class Panel {
     );
     agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addRepo, add));
     sections.push(agentsCard);
+    sections.push(this.agentToolsCard(state));
 
     // Decorations ----------------------------------------------------------
     if (state.catalog.length > 0) {
@@ -1551,6 +1554,89 @@ export class Panel {
     );
 
     return h("div", { class: "stack" }, ...sections);
+  }
+
+  private agentToolsCard(state: VillageState): HTMLElement {
+    const card = h(
+      "section",
+      { class: "card" },
+      h("h3", {}, "AI ツール連携"),
+      h(
+        "p",
+        { class: "muted" },
+        "Claude Code / OpenCode の設定にフックを追加すると、作業中の村人が自動で動きます。DSH は手動設定です。",
+      ),
+    );
+    const rows = h("div", { class: "tool-list" });
+    for (const tool of state.agentTools) {
+      const pill = h(
+        "span",
+        { class: `pill ${tool.configured ? "ok" : tool.supported ? "" : "muted"}` },
+        tool.configured ? "設定済み" : tool.supported ? "未設定" : "手動",
+      );
+      const actions = h("div", { class: "tool-actions" });
+      if (tool.supported && tool.id !== "test") {
+        actions.append(
+          button(
+            "設定を確認",
+            () => {
+              void this.run(async () => {
+                const preview = await api.previewAgentTool(tool.id);
+                toolPreview = `${preview.path}\n\n--- 変更前 ---\n${preview.before}\n\n--- 変更後 ---\n${preview.after}`;
+                await this.reload();
+              });
+            },
+            "button small",
+          ),
+          button(
+            tool.configured ? "設定を解除" : "設定する",
+            () => {
+              void this.run(async () => {
+                const next = tool.configured
+                  ? await api.revertAgentTool(tool.id)
+                  : await api.applyAgentTool(tool.id);
+                void next;
+                this.hooks.toast(`${tool.name} を${tool.configured ? "解除" : "設定"}しました`);
+                await this.reload();
+              });
+            },
+            "button small primary",
+          ),
+        );
+      }
+      rows.append(
+        h(
+          "div",
+          { class: "tool-row" },
+          h("div", { class: "tool-head" }, h("strong", {}, tool.name), pill),
+          h("code", { class: "tool-path" }, tool.path),
+          h("span", { class: "muted" }, tool.detail),
+          tool.backup ? h("span", { class: "muted" }, `バックアップ: ${tool.backup}`) : "",
+          actions,
+        ),
+      );
+    }
+    card.append(rows);
+    if (toolPreview) {
+      card.append(h("pre", { class: "tool-preview" }, toolPreview));
+    }
+    card.append(
+      h(
+        "div",
+        { class: "card-actions" },
+        button(
+          "接続テスト",
+          () => {
+            void this.run(async () => {
+              const result = await api.testAgentTool();
+              this.hooks.toast(result.message);
+            });
+          },
+          "button small",
+        ),
+      ),
+    );
+    return card;
   }
 
   private decorationButton(item: Decoration, state: VillageState): HTMLElement {

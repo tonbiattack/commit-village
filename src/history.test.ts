@@ -86,6 +86,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     backfill: null,
     backfillDays: 90,
     localRepos: [],
+    agentTools: [],
     generatedAt: 0,
     ...overrides,
   };

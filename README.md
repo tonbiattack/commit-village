@@ -73,6 +73,13 @@ GitHub のアクティビティ（コミット、Pull Request、Issue、リリ�
 
 設定パネルでの登録に加えて、データフォルダの `agent-events.jsonl` に 1 行 1 JSON を追記すると、約 2 秒以内に村人へ反映されます。ソケットや認証なしで、外部ツールから状態を送れます。
 
+設定パネルの「AI ツール連携」から、対応ツールの検出・設定の確認（差分プレビュー）・設定／解除・接続テストまでを UI で行えます。設定ファイルは書き換える前に `*.commit-village.bak` へバックアップされ、解除しても既存の設定は残ります。
+
+- **Claude Code**: `~/.claude/settings.json` に 6 種類のフック（SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop / SessionEnd）を追加。ブリッジはデータフォルダの `integrations/hook-bridge.ps1` に自動で書き出されます。
+- **OpenCode**: プラグインフォルダ（`~/.config/opencode/plugin/`）へ `commit-village.js` を配置。カスタムデータフォルダを使っている場合は手動設定です。
+- **DSH**: 自動設定には未対応です。`integrations/dsh/hooks.json` を `dsh-hooks-claude-code` プラグインで読み込ませてください。
+- **接続テスト**: テストイベントを 1 件送り、村に反映されるかその場で確認できます。
+
 - **Claude Code / DSH**: `integrations/dsh/hooks.json` のフック設定（DSH は Claude Code 互換フックのプラグインが必要）
 - **OpenCode**: `integrations/opencode/commit-village.js` をプラグインフォルダへコピー
 - **その他**: `integrations/agent-event.ps1` を任意のタイミングで呼ぶ

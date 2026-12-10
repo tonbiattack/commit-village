@@ -792,6 +792,53 @@ pub fn evolve_building(
 
 /// Collects today's seasonal harvest.
 #[tauri::command]
+pub fn agent_tools(app: AppHandle) -> AppResult<Vec<crate::agent_setup::AgentToolView>> {
+    let state = app.state::<AppState>();
+    Ok(crate::agent_setup::scan(&state.data_dir))
+}
+
+#[tauri::command]
+pub fn preview_agent_tool(
+    app: AppHandle,
+    tool: String,
+) -> AppResult<crate::agent_setup::AgentToolPreview> {
+    let state = app.state::<AppState>();
+    crate::agent_setup::preview(&tool, &state.data_dir)
+}
+
+#[tauri::command]
+pub fn apply_agent_tool(
+    app: AppHandle,
+    tool: String,
+) -> AppResult<Vec<crate::agent_setup::AgentToolView>> {
+    let state = app.state::<AppState>();
+    crate::agent_setup::apply(&tool, &state.data_dir)?;
+    Ok(crate::agent_setup::scan(&state.data_dir))
+}
+
+#[tauri::command]
+pub fn revert_agent_tool(
+    app: AppHandle,
+    tool: String,
+) -> AppResult<Vec<crate::agent_setup::AgentToolView>> {
+    let state = app.state::<AppState>();
+    crate::agent_setup::revert(&tool, &state.data_dir)?;
+    Ok(crate::agent_setup::scan(&state.data_dir))
+}
+
+#[tauri::command]
+pub fn test_agent_tool(app: AppHandle) -> AppResult<crate::agent_setup::AgentToolTest> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    let account = active_account(&conn)?
+        .ok_or_else(|| crate::error::AppError::msg("先に GitHub アカウントを接続してください"))?;
+    let result = crate::agent_setup::test_event(&conn, &account, &state.data_dir, crate::now_ts())?;
+    drop(conn);
+    notify(&app);
+    Ok(result)
+}
+
+#[tauri::command]
 pub fn local_repos(app: AppHandle) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);

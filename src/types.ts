@@ -287,6 +287,30 @@ export interface Seasonal {
   items: SeasonalItem[];
 }
 
+export interface AgentTool {
+  id: string;
+  name: string;
+  path: string;
+  detected: boolean;
+  configured: boolean;
+  supported: boolean;
+  detail: string;
+  backup: string | null;
+}
+
+export interface AgentToolPreview {
+  tool: string;
+  path: string;
+  before: string;
+  after: string;
+  changed: boolean;
+}
+
+export interface AgentToolTest {
+  applied: boolean;
+  message: string;
+}
+
 export interface LocalRepo {
   id: number;
   path: string;
@@ -321,6 +345,7 @@ export interface VillageState {
   backfill: Backfill | null;
   backfillDays: number;
   localRepos: LocalRepo[];
+  agentTools: AgentTool[];
   land: Land;
   seasonal: Seasonal;
   auth: TokenReport | null;
