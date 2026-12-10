@@ -16,3 +16,8 @@ docs/screenshots/*.tmp.png
 .ui-data/
 .tok-data/
 
+
+__pycache__/
+*.pyc
+.tmp*
+target/

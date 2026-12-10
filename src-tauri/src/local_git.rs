@@ -131,7 +131,8 @@ pub fn poll(
     if repos.is_empty() {
         return Ok(0);
     }
-    let rewards = game::Rewards::from_settings(settings);
+    let specialization = crate::villages::specialization(conn, account_id)?;
+    let rewards = game::scale_rewards(game::Rewards::from_settings(settings), &specialization);
     let mut awarded = 0;
     for repo in repos {
         match poll_repo(conn, account_id, &repo, &rewards, now) {

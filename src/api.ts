@@ -72,6 +72,9 @@ export const deleteVillage = (id: number) => invoke<VillageState>('delete_villag
 export const setActiveVillage = (id: number) =>
   invoke<VillageState>('set_active_village', { id });
 
+export const setVillageSpecialization = (value: string) =>
+  invoke<VillageState>('set_village_specialization', { value });
+
 export const setVillageRepositories = (id: number, repositoryIds: number[]) =>
   invoke<VillageState>('set_village_repositories', { id, repositoryIds });
 
@@ -225,6 +228,7 @@ export const api = {
   renameVillage,
   deleteVillage,
   setActiveVillage,
+  setVillageSpecialization,
   setVillageRepositories,
   publicSettings,
   activeAccount,

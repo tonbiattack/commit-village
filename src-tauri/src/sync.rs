@@ -80,7 +80,9 @@ pub fn sync_account(
     opts: &SyncOptions,
     now: i64,
 ) -> AppResult<SyncReport> {
-    let rewards = Rewards::from_settings(&Settings::load(conn)?);
+    let specialization = crate::villages::specialization(conn, account_id)?;
+    let rewards =
+        crate::game::scale_rewards(Rewards::from_settings(&Settings::load(conn)?), &specialization);
     let wallet_before: i64 = conn
         .query_row(
             "SELECT gold FROM wallet WHERE account_id = ?1",

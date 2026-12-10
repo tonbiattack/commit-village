@@ -88,7 +88,13 @@ pub fn award(
     let Some((job, xp, level)) = row else {
         return Ok(());
     };
-    let gain = (base_xp * job_multiplier(&job) / 100).max(0);
+    let spec = crate::villages::specialization(conn, account_id)?;
+    let gain = (base_xp
+        * crate::villages::xp_percent(&spec)
+        / 100
+        * job_multiplier(&job)
+        / 100)
+        .max(0);
     let next_xp = xp.saturating_add(gain);
     let next_level = level_for(next_xp);
     conn.execute(
@@ -249,6 +255,20 @@ mod tests {
         assert_eq!(job_multiplier("scholar"), 120);
         assert_eq!(job_multiplier("explorer"), 110);
         assert_eq!(job_multiplier("artisan"), 100);
+    }
+
+    #[test]
+    fn academy_specialization_boosts_xp() {
+        let conn = setup();
+        crate::villages::ensure(&conn, "a", 0).unwrap();
+        crate::villages::set_specialization(&conn, "a", "academy").unwrap();
+        award(&conn, "a", 1, 60, 10).unwrap();
+        let xp: i64 = conn
+            .query_row("SELECT xp FROM villager_agents WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(xp, 72);
     }
 
     #[test]

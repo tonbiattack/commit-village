@@ -58,6 +58,15 @@ const STORY_LABELS: Record<string, string> = {
   bugfix: "バグ退治",
 };
 
+/** City-wide policies shown in the settings sheet. Percentages match the backend. */
+const SPECIALIZATIONS: { id: string; name: string; detail: string }[] = [
+  { id: "none", name: "標準", detail: "補正なし。どこまでも素朴な村" },
+  { id: "industry", name: "工業", detail: "ゴールド +15% / 経験 -10%" },
+  { id: "academy", name: "学術", detail: "経験 +20% / ゴールド -10%" },
+  { id: "commerce", name: "商業", detail: "装飾 -15% / ゴールド・経験 -5%" },
+  { id: "ai", name: "AI未来都市", detail: "遠征 +25% / ゴールド -5%" },
+];
+
 const EXPEDITION_DESTINATIONS: Record<string, { name: string; hint: string }> = {
   forest: { name: "若草の森", hint: "1分・やさしい・木材" },
   ruins: { name: "忘れられた遺跡", hint: "1分20秒・ふつう・布" },
@@ -916,6 +925,7 @@ export class Panel {
       villageCard.append(repoBox);
     }
     sections.push(villageCard);
+    sections.push(this.specializationCard(state));
 
     // Facilities -----------------------------------------------------------
     const facilityCard = h("section", { class: "card" }, h("h3", {}, "施設"));
@@ -1885,6 +1895,47 @@ export class Panel {
       }
     });
     card.append(h("div", { class: "share-actions" }, load, save), preview);
+    return card;
+  }
+
+  /** City-wide policy: one free, instantly switchable choice per village. */
+  private specializationCard(state: VillageState): HTMLElement {
+    const card = h("section", { class: "card" }, h("h3", {}, "都市の方針"));
+    card.append(
+      h(
+        "p",
+        { class: "muted" },
+        "村全体の特色をひとつ選びます。切り替えは無料でいつでもでき、選ばなかった方針の進み具合は失われません。",
+      ),
+    );
+    const grid = h("div", { class: "specialization-grid" });
+    for (const spec of SPECIALIZATIONS) {
+      const active = (state.specialization || "none") === spec.id;
+      const button = h(
+        "button",
+        {
+          class: active ? "specialization-option active" : "specialization-option",
+          type: "button",
+          title: spec.detail,
+          disabled: state.demo,
+        },
+        h("strong", {}, spec.name),
+        h("span", {}, spec.detail),
+      );
+      button.addEventListener("click", async () => {
+        try {
+          await api.setVillageSpecialization(spec.id);
+          this.hooks.refresh();
+        } catch (error) {
+          console.error("specialization", error);
+        }
+      });
+      grid.append(button);
+    }
+    card.append(grid);
+    if (state.demo) {
+      card.append(h("p", { class: "muted" }, "デモ中は変更できません。"));
+    }
     return card;
   }
 

@@ -5,7 +5,7 @@
 //! agents the strip shows. Commits, gold and history stay account-wide, so a
 //! repository can never be rewarded twice by belonging to two villages.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult};
 use crate::views::VillageView;
@@ -155,6 +155,76 @@ pub fn set_active(conn: &Connection, account: &str, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// One city-wide specialization per village. Changing it is free and instant,
+/// so trying another style never costs progress; only the effects differ.
+pub const SPECIALIZATIONS: &[&str] = &["none", "industry", "academy", "commerce", "ai"];
+
+pub fn valid_specialization(value: &str) -> bool {
+    SPECIALIZATIONS.contains(&value)
+}
+
+/// Specialization of the active village. Missing rows default to "none".
+pub fn specialization(conn: &Connection, account: &str) -> AppResult<String> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT specialization FROM villages
+             WHERE account_id = ?1 AND active = 1 ORDER BY id LIMIT 1",
+            params![account],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.unwrap_or_else(|| "none".to_string()))
+}
+
+pub fn set_specialization(conn: &Connection, account: &str, value: &str) -> AppResult<()> {
+    if !valid_specialization(value) {
+        return Err(AppError::msg("その都市の方針は選べません"));
+    }
+    let changed = conn.execute(
+        "UPDATE villages SET specialization = ?1 WHERE account_id = ?2 AND active = 1",
+        params![value, account],
+    )?;
+    if changed == 0 {
+        return Err(AppError::msg("村が見つかりません"));
+    }
+    Ok(())
+}
+
+/// Percentages are small on purpose: a specialization shapes play without
+/// making any single style the only viable one.
+pub fn gold_percent(spec: &str) -> i64 {
+    match spec {
+        "industry" => 115,
+        "academy" => 90,
+        "commerce" => 95,
+        "ai" => 95,
+        _ => 100,
+    }
+}
+
+pub fn xp_percent(spec: &str) -> i64 {
+    match spec {
+        "academy" => 120,
+        "industry" => 90,
+        "commerce" => 95,
+        _ => 100,
+    }
+}
+
+pub fn decoration_percent(spec: &str) -> i64 {
+    match spec {
+        "commerce" => 85,
+        _ => 100,
+    }
+}
+
+pub fn expedition_percent(spec: &str) -> i64 {
+    match spec {
+        "ai" => 125,
+        _ => 100,
+    }
+}
+
 #[cfg(test)]
 pub fn active_id(conn: &Connection, account: &str) -> AppResult<i64> {
     Ok(conn.query_row(
@@ -285,8 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_moves_repositories_and_keeps_one_village() {
-        let conn = conn();
+    fn deleting_moves_repositories_and_keeps_one_village() {        let conn = conn();
         let first = ensure(&conn, "a", 1).unwrap();
         let second = create(&conn, "a", "b", 2).unwrap();
         set_repos(&conn, "a", second, &[2]).unwrap();
@@ -298,5 +367,36 @@ mod tests {
         ids.sort();
         assert_eq!(ids, vec![1, 2]);
         assert!(delete(&conn, "a", first).is_err());
+    }
+
+    #[test]
+    fn specialization_defaults_and_persists_per_village() {
+        let conn = conn();
+        let first = ensure(&conn, "a", 1).unwrap();
+        assert_eq!(specialization(&conn, "a").unwrap(), "none");
+        set_specialization(&conn, "a", "industry").unwrap();
+        assert_eq!(specialization(&conn, "a").unwrap(), "industry");
+        // Each village keeps its own choice.
+        let second = create(&conn, "a", "b", 2).unwrap();
+        set_active(&conn, "a", second).unwrap();
+        assert_eq!(specialization(&conn, "a").unwrap(), "none");
+        set_active(&conn, "a", first).unwrap();
+        assert_eq!(specialization(&conn, "a").unwrap(), "industry");
+        assert!(set_specialization(&conn, "a", "space").is_err());
+        assert!(set_specialization(&conn, "nobody", "ai").is_err());
+    }
+
+    #[test]
+    fn specialization_percentages_stay_small() {
+        assert_eq!(gold_percent("none"), 100);
+        assert_eq!(gold_percent("industry"), 115);
+        assert!(gold_percent("academy") < 100);
+        assert!(xp_percent("academy") > 100);
+        assert!(decoration_percent("commerce") < 100);
+        assert!(expedition_percent("ai") > 100);
+        for spec in SPECIALIZATIONS {
+            assert!((85..=125).contains(&gold_percent(spec)));
+            assert!((85..=125).contains(&xp_percent(spec)));
+        }
     }
 }
