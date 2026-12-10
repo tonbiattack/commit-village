@@ -1056,6 +1056,75 @@ label.toggle input:checked::after {
   font-size: 12px;
 }
 
+.event-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 7px;
+  border: 1px solid rgba(255, 211, 138, 0.45);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 196, 92, 0.24), rgba(255, 179, 71, 0.12));
+  color: var(--gold-soft);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.event-pill[data-kind="festival"] {
+  border-color: rgba(255, 140, 120, 0.6);
+  background: linear-gradient(180deg, rgba(255, 120, 96, 0.28), rgba(190, 60, 48, 0.14));
+}
+
+.event-pill[data-kind="traveler"] {
+  border-color: rgba(170, 220, 160, 0.5);
+  background: linear-gradient(180deg, rgba(140, 200, 130, 0.22), rgba(80, 140, 80, 0.12));
+}
+
+.event-pill:hover {
+  filter: brightness(1.12);
+}
+
+.event-pill:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.event-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.event-label {
+  letter-spacing: 0.02em;
+}
+
+.event-gain {
+  color: #ffe08a;
+}
+
+.event-clock {
+  min-width: 32px;
+  color: rgba(255, 243, 196, 0.75);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.event-pill.pulse {
+  animation: event-pill-pulse 1.8s ease-out 2;
+}
+
+@keyframes event-pill-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 211, 138, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 7px rgba(255, 211, 138, 0);
+  }
+}
 .new-repos {
   flex-shrink: 0;
   height: 24px;

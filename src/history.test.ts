@@ -83,6 +83,7 @@ function village(overrides: Partial<VillageState> = {}): VillageState {
     },
     auth: null,
     recentEvents: [],
+    randomEvents: [],
     newRepositories: [],
     backfill: null,
     backfillDays: 90,

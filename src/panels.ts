@@ -632,6 +632,7 @@ export class Panel {
       checkbox("アニメーション", state.settings.animations, (checked) => void this.updateSetting("animations", checked)),
       checkbox("低電力モード", state.settings.lowPower, (checked) => void this.updateSetting("low_power", checked)),
       checkbox("トークン演出", state.settings.tokenEffects, (checked) => void this.updateSetting("token_effects", checked)),
+      checkbox("ランダムイベント", state.settings.randomEvents, (checked) => void this.updateSetting("events_enabled", checked)),
       checkbox("プライベートリポジトリ名を隠す", state.settings.maskPrivate, (checked) => void this.updateSetting("mask_private", checked)),
     );
     sections.push(displayCard);

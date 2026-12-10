@@ -156,6 +156,11 @@ export class VillageRenderer {
   private buildingLayer = new Container();
   private villagerLayer = new Container();
   private rareLayer = new Container();
+  /** Occasional visitors (merchant, chest, traveller, festival) sit here. */
+  private eventLayer = new Container();
+  private eventSprite: Container | null = null;
+  private eventBaseY = 0;
+  private eventSignature = '';
   private rareSprites = new Map<string, RareSprite>();
   private overlay = new Graphics();
   private sky = new Graphics();
@@ -232,7 +237,17 @@ export class VillageRenderer {
     });
     this.app = app;
     app.stage.addChild(this.sky, this.stageRoot);
-    this.stageRoot.addChild(this.groundLayer, this.decoLayer, this.fogLayer, this.buildingLayer, this.villagerLayer, this.rareLayer, this.fxLayer, this.overlay);
+    this.stageRoot.addChild(
+      this.groundLayer,
+      this.decoLayer,
+      this.fogLayer,
+      this.buildingLayer,
+      this.villagerLayer,
+      this.rareLayer,
+      this.eventLayer,
+      this.fxLayer,
+      this.overlay,
+    );
     app.ticker.add((ticker) => {
       this.countFrame(ticker.deltaMS);
       this.tick(ticker.deltaMS);
@@ -648,6 +663,7 @@ export class VillageRenderer {
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
     this.clearLayer(this.rareLayer);
+    this.clearLayer(this.eventLayer);
     this.clearLayer(this.fogLayer);
     this.fogNodes = [];
     this.rareSprites.clear();
@@ -693,6 +709,7 @@ export class VillageRenderer {
     this.clearLayer(this.decoLayer);
     this.clearLayer(this.villagerLayer);
     this.clearLayer(this.rareLayer);
+    this.clearLayer(this.eventLayer);
     this.clearLayer(this.fogLayer);
     this.fogNodes = [];
     this.rareSprites.clear();
@@ -700,6 +717,8 @@ export class VillageRenderer {
     this.villagers = [];
     this.agents = [];
     this.agentsSignature = '';
+    this.eventSprite = null;
+    this.eventSignature = '';
     this.tint = seasonalTint(this.season);
     this.contentWidth = this.computeContentWidth(width);
     this.drawSky(width, height);
@@ -710,6 +729,7 @@ export class VillageRenderer {
     this.drawOverlay(width, height);
     this.syncRareVillagers();
     this.syncSeasonal();
+    this.syncEventSprite();
     this.clampScroll();
     this.app.render();
   }
@@ -1568,6 +1588,88 @@ export class VillageRenderer {
     }
   }
 
+  /** Draws the single active village event (at most one) near the first plot. */
+  private syncEventSprite(): void {
+    const event = this.state?.randomEvents?.[0] ?? null;
+    const signature = event ? `${event.id}:${event.kind}` : '';
+    if (signature === this.eventSignature) return;
+    this.eventSignature = signature;
+    this.eventSprite?.destroy({ children: true });
+    this.eventSprite = null;
+    if (!event) return;
+
+    const node = new Container();
+    const art = new Graphics();
+    if (event.kind === 'merchant') {
+      art.rect(-12, -15, 24, 9).fill(0x8a5a33);
+      art.rect(-10, -22, 20, 7).fill(0xa9713f);
+      art.circle(-8, -5, 3).fill(0x3b2a1c);
+      art.circle(8, -5, 3).fill(0x3b2a1c);
+      art.rect(-0.8, -36, 1.6, 14).fill(0x6b4a2f);
+      art.ellipse(0, -37, 10, 3.6).fill(0xf2e0b8);
+      art.ellipse(0, -37, 10, 3.6).stroke({ width: 1, color: 0xc9a06a });
+      art.circle(-17, -9, 2.6).fill(0xf0c9a0);
+      art.rect(-19.4, -6.6, 5, 8).fill(0x5b7fa6);
+    } else if (event.kind === 'chest') {
+      art.rect(-10, -11, 20, 10).fill(0x8a5a33);
+      art.rect(-10, -16, 20, 5).fill(0xa9713f);
+      art.rect(-1.2, -16, 2.4, 15).fill(0xffd66b);
+      art.circle(0, -7, 2.2).fill(0xffe08a);
+      art.circle(-7, -17, 1.2).fill(0xfff3c4, 0.9);
+      art.circle(5, -19, 1).fill(0xfff3c4, 0.8);
+    } else if (event.kind === 'traveler') {
+      art.circle(0, -20, 3).fill(0xf0c9a0);
+      art.rect(-3.4, -17, 6.8, 11).fill(0x6b8f4f);
+      art.rect(-8, -15, 4.4, 7).fill(0x8a5a33);
+      art.moveTo(-5, -16).lineTo(7, -1).stroke({ width: 1.6, color: 0x6b4a2f });
+      art.rect(-3, -6, 2, 5).fill(0x4a3a2a);
+      art.rect(1, -6, 2, 5).fill(0x4a3a2a);
+    } else {
+      art.moveTo(-14, -22).lineTo(14, -22).stroke({ width: 1, color: 0xd9c48a });
+      art.circle(-10, -27, 4).fill(0xe25b4c);
+      art.circle(10, -27, 4).fill(0xe25b4c);
+      art.circle(-10, -27, 7).fill(0xffb4a1, 0.18);
+      art.circle(10, -27, 7).fill(0xffb4a1, 0.18);
+      art.rect(-8, -38, 16, 7).fill(0xf2d06b);
+      art.rect(-8, -38, 16, 7).stroke({ width: 1, color: 0xb98f3e });
+      art.rect(-1, -31, 2, 9).fill(0x8a5a33);
+    }
+    node.addChild(art);
+
+    const label = new Text({
+      text: `${event.label}  +${event.rewardGold}G`,
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 10,
+        fontWeight: '600',
+        fill: this.phase === 'night' ? 0xfff3c4 : 0x3b2a1c,
+        stroke: { color: this.phase === 'night' ? 0x1c2018 : 0xf6efdc, width: 3 },
+      },
+    });
+    label.anchor.set(0.5);
+    label.y = -46;
+    node.addChild(label);
+
+    const x = (this.plotXs[0] ?? 40) + 92;
+    this.eventBaseY = this.sceneHeight * 0.62 + 16;
+    node.x = x;
+    node.y = this.eventBaseY;
+    node.scale.set(0.8);
+    node.alpha = 0;
+    this.eventLayer.addChild(node);
+    this.eventSprite = node;
+    this.actors.push({
+      node,
+      age: 0,
+      duration: 0.45,
+      persist: true,
+      update: (age) => {
+        const progress = Math.min(1, age / 0.45);
+        node.alpha = progress;
+        node.scale.set(0.8 + progress * 0.2);
+      },
+    });
+  }
   private tick(deltaMs: number): void {
     if (!this.state) return;
     this.elapsed += deltaMs / 1000;
@@ -1590,6 +1692,10 @@ export class VillageRenderer {
       const pulse = 1 + Math.sin(this.elapsed * 2.2) * 0.06;
       this.seasonalSprite.scale.set(pulse);
       this.seasonalSprite.y = Math.round(this.sceneHeight * 0.5) + 2 + Math.sin(this.elapsed * 1.5) * 2;
+    }
+    if (this.eventSprite) {
+      this.eventSprite.y = this.eventBaseY + Math.sin(this.elapsed * 2.4) * 1.6;
+      this.eventSprite.scale.set(1 + Math.sin(this.elapsed * 1.8) * 0.02);
     }
     if (this.animations && this.weather === 'snow') {
       this.snowTimer += deltaMs / 1000;

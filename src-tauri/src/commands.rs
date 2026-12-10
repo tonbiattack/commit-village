@@ -1641,11 +1641,15 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
         if let Ok(Some(account)) = active_account(&conn) {
             let applied = crate::agent_events::poll(&conn, &account, &data_dir, now)?;
             let expired = crate::agent_events::expire(&conn, &account, now)?;
+            // Occasional visitors are entirely local: a spawn or an expiry only
+            // matters to the window, so it goes through the same notification
+            // path as real activity.
+            let event_changed = crate::events::tick(&conn, &account, now)?;
             // Local Git polling is read-only and returns immediately when no
             // repository is registered.
             let settings = Settings::load(&conn)?;
             let awarded = crate::local_git::poll(&conn, &account, now, &settings)?;
-            if applied > 0 || expired > 0 || awarded > 0 {
+            if applied > 0 || expired > 0 || awarded > 0 || event_changed {
                 drop(conn);
                 notify(app);
                 notify_pending(app, &state);
@@ -2062,4 +2066,21 @@ mod placement_tests {
         assert_eq!(count, 0);
         Ok(())
     }
+}
+
+/// Claims an active village event. The reward is paid exactly once; a repeat
+/// call reports `already` without paying again.
+#[tauri::command]
+pub fn claim_event(app: AppHandle, id: i64) -> AppResult<crate::events::ClaimResult> {
+    let state = app.state::<AppState>();
+    let account = {
+        let conn = lock(&state.db);
+        active_account(&conn)?.ok_or_else(|| AppError::msg("アカウントが設定されていません"))?
+    };
+    let result = {
+        let conn = lock(&state.db);
+        crate::events::claim(&conn, &account, id, crate::now_ts())?
+    };
+    notify(&app);
+    Ok(result)
 }

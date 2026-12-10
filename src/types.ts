@@ -143,6 +143,7 @@ export interface PublicSettings {
   onboardingDone: boolean;
   sound: boolean;
   tokenEffects: boolean;
+  randomEvents: boolean;
   windowHeight: number;
   balancePreset: string;
   timeOfDay: string;
@@ -408,6 +409,7 @@ export interface VillageState {
   seasonal: Seasonal;
   auth: TokenReport | null;
   recentEvents: ActivityEvent[];
+  randomEvents: RandomEvent[];
   newRepositories: NewRepo[];
   generatedAt: number;
 }
@@ -447,3 +449,26 @@ export interface SyncReport {
   rateLimited: boolean;
 }
 
+
+export type RandomEventKind = "merchant" | "chest" | "traveler" | "festival";
+
+/// A short visit that appears at most once at a time. `remainingSeconds` is
+/// computed by the backend so the UI can count down without trusting the clock.
+export interface RandomEvent {
+  id: number;
+  kind: RandomEventKind;
+  label: string;
+  message: string;
+  rewardGold: number;
+  spawnedAt: number;
+  expiresAt: number;
+  remainingSeconds: number;
+}
+
+export interface ClaimResult {
+  kind: string;
+  label: string;
+  gold: number;
+  already: boolean;
+  expired: boolean;
+}
