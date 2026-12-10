@@ -121,7 +121,27 @@ CREATE TABLE IF NOT EXISTS event_state (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 22;
+pub const SCHEMA_VERSION: i64 = 23;
+
+pub const SCHEMA_V23: &str = r#"-- Villager careers. Experience and jobs are cosmetic; retiring keeps the row so
+-- the history survives an agent change.
+ALTER TABLE villager_agents ADD COLUMN job TEXT NOT NULL DEFAULT 'artisan';
+ALTER TABLE villager_agents ADD COLUMN xp INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE villager_agents ADD COLUMN level INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE villager_agents ADD COLUMN retired_at INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS villager_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id  TEXT NOT NULL,
+    agent_id    INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    detail      TEXT NOT NULL,
+    at          INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_villager_history_agent
+    ON villager_history(account_id, agent_id, id);
+"#;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -471,6 +491,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 22 {
         conn.execute_batch(SCHEMA_V22)?;
+    }
+    if version < 23 {
+        conn.execute_batch(SCHEMA_V23)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

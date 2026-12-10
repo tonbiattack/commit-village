@@ -547,18 +547,30 @@ fn apply_add_agent(
     name: &str,
     status: &str,
     repository_id: Option<i64>,
+    job: &str,
 ) -> AppResult<()> {
     if !valid_agent_status(status) {
         return Err(AppError::msg("状態を選んでください"));
     }
+    if !crate::villagers::valid_job(job) {
+        return Err(AppError::msg("職業を選んでください"));
+    }
     validate_agent_repo(conn, account_id, repository_id)?;
     conn.execute(
-        "INSERT INTO villager_agents (account_id, name, status, repository_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![account_id, name, status, repository_id, crate::now_ts()],
+        "INSERT INTO villager_agents (account_id, name, status, repository_id, created_at, job)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            account_id,
+            name,
+            status,
+            repository_id,
+            crate::now_ts(),
+            job
+        ],
     )?;
     let id = conn.last_insert_rowid();
     crate::agent_stats::record(conn, account_id, id, status, crate::now_ts(), 0)?;
+    crate::villagers::log_created(conn, account_id, id, crate::now_ts())?;
     Ok(())
 }
 
@@ -586,12 +598,17 @@ fn apply_update_agent(conn: &Connection, account_id: &str, id: i64, status: &str
     Ok(())
 }
 
-fn apply_remove_agent(conn: &Connection, account_id: &str, id: i64) -> AppResult<()> {
-    conn.execute(
-        "DELETE FROM villager_agents WHERE id = ?1 AND account_id = ?2",
-        params![id, account_id],
-    )?;
-    Ok(())
+/// Retires a villager instead of deleting the row: the career and its history
+/// outlive the agent's time in the village, and the villager can come back.
+fn apply_retire_agent(conn: &Connection, account_id: &str, id: i64) -> AppResult<()> {
+    crate::villagers::retire(conn, account_id, id, crate::now_ts())
+}
+
+fn apply_set_agent_job(conn: &Connection, account_id: &str, id: i64, job: &str) -> AppResult<()> {
+    if !crate::villagers::valid_job(job) {
+        return Err(AppError::msg("職業を選んでください"));
+    }
+    crate::villagers::set_job(conn, account_id, id, job, crate::now_ts())
 }
 
 /// Runs a mutation on the active connection: the in-memory demo DB or the
@@ -698,11 +715,13 @@ pub fn add_agent(
     name: String,
     status: String,
     repository_id: Option<i64>,
+    job: Option<String>,
 ) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     let name = clean_agent_name(&name)?;
+    let job = job.unwrap_or_else(|| "artisan".into());
     with_active_connection(&state, |conn, account| {
-        apply_add_agent(conn, account, &name, &status, repository_id)
+        apply_add_agent(conn, account, &name, &status, repository_id, &job)
     })?;
     notify(&app);
     collect_state_inner(&state)
@@ -968,11 +987,44 @@ pub fn prestige(app: AppHandle) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
+/// Puts a villager into retirement. The row stays, so their career and history
+/// survive; use `return_agent` to bring them back.
 #[tauri::command]
 pub fn remove_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
-        apply_remove_agent(conn, account, id)
+        apply_retire_agent(conn, account, id)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn set_agent_job(app: AppHandle, id: i64, job: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        apply_set_agent_job(conn, account, id, &job)
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn rename_agent(app: AppHandle, id: i64, name: String) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    let name = clean_agent_name(&name)?;
+    with_active_connection(&state, |conn, account| {
+        crate::villagers::rename(conn, account, id, &name, crate::now_ts())
+    })?;
+    notify(&app);
+    collect_state_inner(&state)
+}
+
+#[tauri::command]
+pub fn return_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
+    let state = app.state::<AppState>();
+    with_active_connection(&state, |conn, account| {
+        crate::villagers::unretire(conn, account, id, crate::now_ts())
     })?;
     notify(&app);
     collect_state_inner(&state)
@@ -2083,4 +2135,46 @@ pub fn claim_event(app: AppHandle, id: i64) -> AppResult<crate::events::ClaimRes
     };
     notify(&app);
     Ok(result)
+}
+
+#[cfg(test)]
+mod villager_command_tests {
+    use super::*;
+    use crate::db;
+
+    #[test]
+    fn retiring_keeps_the_villager_and_its_history() {
+        let conn = db::open_memory().expect("memory db");
+        db::ensure_account(&conn, "octo", None, None).expect("account");
+        apply_add_agent(&conn, "octo", "Claude", "idle", None, "scholar").expect("add");
+        let id: i64 = conn
+            .query_row("SELECT id FROM villager_agents", [], |row| row.get(0))
+            .expect("id");
+        apply_retire_agent(&conn, "octo", id).expect("retire");
+        let agents = views::agents(&conn, "octo").expect("agents");
+        assert_eq!(agents.len(), 1);
+        assert!(agents[0].retired_at > 0);
+        assert_eq!(agents[0].job, "scholar");
+        assert!(agents[0].career.iter().any(|entry| entry.kind == "retired"));
+
+        apply_set_agent_job(&conn, "octo", id, "explorer").expect("job");
+        let agents = views::agents(&conn, "octo").expect("agents");
+        assert_eq!(agents[0].job, "explorer");
+        assert!(agents[0].career.iter().any(|entry| entry.kind == "job"));
+
+        crate::villagers::unretire(&conn, "octo", id, 10).expect("return");
+        let agents = views::agents(&conn, "octo").expect("agents");
+        assert_eq!(agents[0].retired_at, 0);
+        assert!(agents[0]
+            .career
+            .iter()
+            .any(|entry| entry.kind == "returned"));
+    }
+
+    #[test]
+    fn unknown_jobs_are_rejected() {
+        let conn = db::open_memory().expect("memory db");
+        db::ensure_account(&conn, "octo", None, None).expect("account");
+        assert!(apply_add_agent(&conn, "octo", "Claude", "idle", None, "wizard").is_err());
+    }
 }

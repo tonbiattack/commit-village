@@ -1241,8 +1241,10 @@ export class VillageRenderer {
   /** Named agents stand near their house (or spread out when unassigned). */
   private drawAgents(width: number, _height: number, baseY: number): void {
     if (!this.state) return;
-    const agents = this.state.agents;
-    const signature = JSON.stringify(agents.map((a) => [a.id, a.name, a.repositoryId]));
+    const agents = this.state.agents.filter((agent) => !agent.retiredAt);
+    const signature = JSON.stringify(
+      agents.map((a) => [a.id, a.name, a.repositoryId, a.job, a.level]),
+    );
     if (signature === this.agentsSignature) return;
     this.agentsSignature = signature;
     for (const sprite of this.agents) sprite.node.destroy({ children: true });
@@ -1262,6 +1264,19 @@ export class VillageRenderer {
       const coat = [0x5b8def, 0x7ad6a6, 0xe0a24c, 0xc56bd8][index % 4];
       g.circle(0, resting ? -7 : -10, 3.2).fill(0xe8c9a0);
       g.roundRect(-3.2, resting ? -4 : -8, 6.4, 7.4, 1.6).fill(coat);
+      // The profession shows as one small prop; experience shows as a badge for
+      // veterans. Both are cosmetic, so they never compete with the house art.
+      if (agent.job === "scholar") {
+        g.rect(-1.6, -6.4, 3.2, 2.4).fill(0xf3ead1);
+        g.rect(-1.6, -3.7, 3.2, 0.6).fill(0xb9ad89);
+      } else if (agent.job === "explorer") {
+        g.rect(-4.6, -7.4, 2.2, 4.4).fill(0x8a6a45);
+      } else if (!resting) {
+        g.rect(2.8, -7.2, 1.2, 4.4).fill(0x9aa3ad);
+      }
+      if (agent.level >= 10) {
+        g.star(0, -15, 4, 2.2, 4).fill(0xffd166);
+      }
       if (!resting) {
         g.rect(-2.6, 0, 1.7, 2.6).fill(0x2d2a24);
         g.rect(0.9, 0, 1.7, 2.6).fill(0x2d2a24);

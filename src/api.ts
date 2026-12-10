@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import type {
   Account,
+  AgentJob,
   LocalGitRepo,
   AgentTool,
   AgentToolPreview,
@@ -129,13 +130,21 @@ export async function openExternal(url: string): Promise<void> {
   await openUrl(url);
 }
 
-export const addAgent = (name: string, status: string, repositoryId: number | null) =>
-  invoke<VillageState>('add_agent', { name, status, repositoryId });
+export const addAgent = (name: string, status: string, repositoryId: number | null, job: AgentJob) =>
+  invoke<VillageState>('add_agent', { name, status, repositoryId, job });
 
 export const updateAgent = (id: number, status: string) =>
   invoke<VillageState>('update_agent', { id, status });
 
 export const removeAgent = (id: number) => invoke<VillageState>('remove_agent', { id });
+
+export const setAgentJob = (id: number, job: AgentJob) =>
+  invoke<VillageState>('set_agent_job', { id, job });
+
+export const renameAgent = (id: number, name: string) =>
+  invoke<VillageState>('rename_agent', { id, name });
+
+export const returnAgent = (id: number) => invoke<VillageState>('return_agent', { id });
 
 /** AI tools and hook setup. */
 export const agentTools = () => invoke<AgentTool[]>('agent_tools');

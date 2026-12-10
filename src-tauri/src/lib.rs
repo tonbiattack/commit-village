@@ -30,6 +30,7 @@ mod settings;
 mod sync;
 mod tray;
 mod views;
+mod villagers;
 mod villages;
 
 use tauri::{Manager, WindowEvent};
@@ -108,6 +109,9 @@ pub fn run() {
             commands::add_agent,
             commands::update_agent,
             commands::remove_agent,
+            commands::set_agent_job,
+            commands::rename_agent,
+            commands::return_agent,
             commands::prestige,
             commands::upgrade_facility,
             commands::buy_land,
