@@ -4,6 +4,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import type {
   Account,
+  AgentTool,
+  AgentToolPreview,
+  AgentToolTest,
   BuildingKind,
   DailyBonus,
   PublicSettings,
@@ -123,6 +126,16 @@ export const updateAgent = (id: number, status: string) =>
 
 export const removeAgent = (id: number) => invoke<VillageState>('remove_agent', { id });
 
+/** AI tools and hook setup. */
+export const agentTools = () => invoke<AgentTool[]>('agent_tools');
+export const previewAgentTool = (tool: string) =>
+  invoke<AgentToolPreview>('preview_agent_tool', { tool });
+export const applyAgentTool = (tool: string) =>
+  invoke<AgentTool[]>('apply_agent_tool', { tool });
+export const revertAgentTool = (tool: string) =>
+  invoke<AgentTool[]>('revert_agent_tool', { tool });
+export const testAgentTool = () => invoke<AgentToolTest>('test_agent_tool');
+
 export const api = {
   getState,
   setupStatus,
@@ -149,6 +162,11 @@ export const api = {
   addAgent,
   updateAgent,
   removeAgent,
+  agentTools,
+  previewAgentTool,
+  applyAgentTool,
+  revertAgentTool,
+  testAgentTool,
   growthHistory,
   saveVillageImage,
   clearToken,

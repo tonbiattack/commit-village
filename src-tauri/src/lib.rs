@@ -2,6 +2,7 @@
 
 mod achievements;
 mod agent_events;
+mod agent_setup;
 mod backfill;
 mod commands;
 mod db;
@@ -116,6 +117,11 @@ pub fn run() {
             commands::set_local_repo_enabled,
             commands::set_local_repo_repository,
             commands::poll_local_repos,
+            commands::agent_tools,
+            commands::preview_agent_tool,
+            commands::apply_agent_tool,
+            commands::revert_agent_tool,
+            commands::test_agent_tool,
             commands::save_village_image,
             commands::claim_daily_bonus,
             commands::claim_quest,

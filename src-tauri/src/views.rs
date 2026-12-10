@@ -376,6 +376,8 @@ pub struct VillageState {
     pub backfill_days: i64,
     /// Local repositories watched for unpushed commits.
     pub local_repos: Vec<crate::local_git::LocalRepoView>,
+    /// Detected AI tools and whether Commit Village hooks are installed.
+    pub agent_tools: Vec<crate::agent_setup::AgentToolView>,
     pub land: LandView,
     /// This season's harvest and its collection.
     pub seasonal: SeasonalView,
@@ -908,6 +910,7 @@ pub fn build_state(
             .and_then(|value| value.parse().ok())
             .unwrap_or(90),
         local_repos: crate::local_git::list(conn)?,
+        agent_tools: crate::agent_setup::scan(&crate::agent_setup::default_data_dir()),
         generated_at: now,
     })
 }
@@ -1049,6 +1052,7 @@ pub fn empty_state(
         backfill: None,
         backfill_days: 90,
         local_repos: Vec::new(),
+        agent_tools: Vec::new(),
         catalog: game::DECORATIONS
             .iter()
             .map(|def| DecorationView {
