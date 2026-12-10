@@ -27,6 +27,7 @@ mod rare;
 mod seasons;
 mod secrets;
 mod settings;
+mod stories;
 mod sync;
 mod tray;
 mod views;
@@ -146,6 +147,7 @@ pub fn run() {
             commands::claim_daily_bonus,
             commands::claim_quest,
             commands::sync_now,
+            commands::story_list,
             commands::public_settings,
             commands::active_account_view,
             commands::show_window,

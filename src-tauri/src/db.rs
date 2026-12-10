@@ -121,7 +121,25 @@ CREATE TABLE IF NOT EXISTS event_state (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
+
+pub const SCHEMA_V24: &str = r#"
+-- The village chronicle: short stories derived from GitHub activity. Only
+-- titles and short details are stored; no issue or PR bodies.
+CREATE TABLE IF NOT EXISTS village_stories (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    TEXT NOT NULL,
+    repository_id INTEGER,
+    kind          TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    detail        TEXT,
+    count         INTEGER NOT NULL DEFAULT 1,
+    first_at      INTEGER NOT NULL,
+    last_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_village_stories_account
+    ON village_stories(account_id, last_at DESC);
+"#;
 
 pub const SCHEMA_V23: &str = r#"-- Villager careers. Experience and jobs are cosmetic; retiring keeps the row so
 -- the history survives an agent change.
@@ -494,6 +512,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 23 {
         conn.execute_batch(SCHEMA_V23)?;
+    }
+    if version < 24 {
+        conn.execute_batch(SCHEMA_V24)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

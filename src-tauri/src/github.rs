@@ -81,6 +81,11 @@ pub struct GithubPull {
     pub html_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct GithubLabel {
+    pub name: String,
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct GithubIssue {
@@ -90,6 +95,8 @@ pub struct GithubIssue {
     pub updated_at: Option<String>,
     pub pull_request: Option<serde_json::Value>,
     pub html_url: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<GithubLabel>,
 }
 
 #[allow(dead_code)]

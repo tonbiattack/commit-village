@@ -440,6 +440,15 @@ fn sync_repo(
         )? {
             ingested.events_rewarded += 1;
             ingested.gold += rewards.pr_merge;
+            crate::stories::record(
+                &tx,
+                account_id,
+                Some(repo.id),
+                "completion",
+                "完成式",
+                &format!("PR #{} {}", pull.number, pull.title),
+                merged_at,
+            )?;
         }
     }
 
@@ -469,6 +478,23 @@ fn sync_repo(
         )? {
             ingested.events_rewarded += 1;
             ingested.gold += rewards.issue_closed;
+            // バグ修正はラベルが明示している場合だけ物語にする。タイトルから
+            // 推測すると、ただの質問や提案まで修理として扱ってしまう。
+            if issue
+                .labels
+                .iter()
+                .any(|label| crate::stories::is_bugfix_label(&label.name))
+            {
+                crate::stories::record(
+                    &tx,
+                    account_id,
+                    Some(repo.id),
+                    "bugfix",
+                    "バグ退治",
+                    &format!("#{} {}", issue.number, issue.title),
+                    closed_at,
+                )?;
+            }
         }
     }
 
@@ -499,6 +525,15 @@ fn sync_repo(
         )? {
             ingested.events_rewarded += 1;
             ingested.gold += rewards.release;
+            crate::stories::record(
+                &tx,
+                account_id,
+                Some(repo.id),
+                "festival",
+                "祭り",
+                &title,
+                published_at,
+            )?;
         }
     }
 
@@ -564,6 +599,11 @@ pub fn upsert_repositories(
     let tx = conn.unchecked_transaction()?;
     for repo in repos {
         let pushed_at = repo.pushed_at.as_deref().and_then(github::parse_ts);
+        let known: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM repositories WHERE id = ?1",
+            params![repo.id],
+            |row| row.get(0),
+        )?;
         tx.execute(
             "INSERT INTO repositories
                 (id, account_id, owner, name, full_name, language, private, default_branch,
@@ -594,6 +634,9 @@ pub fn upsert_repositories(
                 now
             ],
         )?;
+        if known == 0 {
+            crate::stories::record(&tx, account_id, None, "settle", "開拓", &repo.full_name, now)?;
+        }
     }
     // Repositories that disappeared from the listing stay in the DB with
     // available=0; history and buildings are not deleted.
@@ -836,6 +879,9 @@ mod tests {
                 updated_at: None,
                 pull_request: None,
                 html_url: None,
+                labels: vec![crate::github::GithubLabel {
+                    name: "bug".into(),
+                }],
             },
             GithubIssue {
                 number: 1,
@@ -844,6 +890,7 @@ mod tests {
                 updated_at: None,
                 pull_request: Some(serde_json::json!({})),
                 html_url: None,
+                labels: Vec::new(),
             },
         ];
         mock.releases = vec![
@@ -866,9 +913,19 @@ mod tests {
         let first = sync(&conn, &mock, now).unwrap();
         assert_eq!(first.events_rewarded, 3);
         assert_eq!(gold(&conn), 50 + 30 + 200);
+        let stories = crate::stories::list(&conn, "octocat", 10).unwrap();
+        let kinds: Vec<&str> = stories.iter().map(|story| story.kind.as_str()).collect();
+        assert!(kinds.contains(&"completion"));
+        assert!(kinds.contains(&"festival"));
+        assert!(kinds.contains(&"bugfix"));
 
         let second = sync(&conn, &mock, now + 60).unwrap();
         assert_eq!(second.events_rewarded, 0);
+        assert_eq!(
+            crate::stories::list(&conn, "octocat", 10).unwrap().len(),
+            stories.len(),
+            "再同期で同じ物語を増やさない"
+        );
         assert_eq!(gold(&conn), 280);
     }
 
