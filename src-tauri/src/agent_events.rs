@@ -22,6 +22,10 @@ pub const EVENT_FILE: &str = "agent-events.jsonl";
 pub const AGENT_TIMEOUT_SECS: i64 = 15 * 60;
 /// Safety valve: never apply more than this many lines in one tick.
 pub const MAX_EVENTS_PER_TICK: usize = 500;
+/// Activity halves after this many seconds without events.
+pub const ACTIVITY_HALF_LIFE_SECS: f64 = 600.0;
+/// Upper bound for the activity score shown in the UI.
+pub const ACTIVITY_CAP: f64 = 12.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentEvent {
@@ -74,6 +78,13 @@ pub fn parse_line(line: &str) -> Result<AgentEvent, String> {
     })
 }
 
+/// Recent-event intensity: 1 point per event, halving every 10 quiet minutes.
+pub fn next_activity(previous: f64, last_event_at: i64, now: i64) -> f64 {
+    let elapsed = (now - last_event_at).max(0) as f64;
+    let decayed = previous.max(0.0) * 0.5f64.powf(elapsed / ACTIVITY_HALF_LIFE_SECS);
+    (decayed + 1.0).min(ACTIVITY_CAP)
+}
+
 /// Applies one event. Returns `false` when the id was already applied.
 pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> AppResult<bool> {
     let seen: i64 = conn.query_row(
@@ -95,28 +106,33 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
             .ok(),
         None => None,
     };
-    let existing: Option<i64> = conn
+    let existing: Option<(i64, f64, i64)> = conn
         .query_row(
-            "SELECT id FROM villager_agents WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE",
+            "SELECT id, activity, last_event_at FROM villager_agents
+             WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE",
             params![account, event.agent],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .ok();
+    let activity = existing
+        .map(|(_, previous, last)| next_activity(previous, last, now))
+        .unwrap_or(1.0);
     match existing {
-        Some(agent_id) => {
+        Some((agent_id, _, _)) => {
             conn.execute(
                 "UPDATE villager_agents
                  SET status = ?1, last_seen_at = ?2,
-                     repository_id = COALESCE(?3, repository_id)
+                     repository_id = COALESCE(?3, repository_id),
+                     activity = ?5, last_event_at = ?2
                  WHERE id = ?4",
-                params![event.status, now, repository_id, agent_id],
+                params![event.status, now, repository_id, agent_id, activity],
             )?;
         }
         None => {
             conn.execute(
                 "INSERT INTO villager_agents
-                     (account_id, name, status, repository_id, created_at, last_seen_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                     (account_id, name, status, repository_id, created_at, last_seen_at, activity, last_event_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1.0, ?5)",
                 params![account, event.agent, event.status, repository_id, now],
             )?;
         }
@@ -182,6 +198,40 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn activity_decays_and_is_capped() {
+        assert!((next_activity(0.0, 0, 1_000) - 1.0).abs() < f64::EPSILON);
+        // One half-life of quiet halves the previous score before the new point.
+        let grown = next_activity(1.0, 1_000, 1_600);
+        assert!((grown - 1.5).abs() < 1e-9, "got {grown}");
+        assert!((next_activity(ACTIVITY_CAP, 1_000, 1_000) - ACTIVITY_CAP).abs() < f64::EPSILON);
+        // Clock skew (an event dated in the past) must not decay below zero.
+        assert!((next_activity(2.0, 5_000, 1_000) - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn apply_accumulates_activity_for_the_same_agent() {
+        let conn = conn();
+        let event = |id: &str, at: i64| AgentEvent {
+            id: id.to_string(),
+            agent: "DSH".to_string(),
+            repository: None,
+            status: "working".to_string(),
+            at,
+        };
+        assert!(apply(&conn, "1", &event("e1", 1_000), 1_000).unwrap());
+        assert!(apply(&conn, "1", &event("e2", 1_600), 1_600).unwrap());
+        let (activity, last): (f64, i64) = conn
+            .query_row(
+                "SELECT activity, last_event_at FROM villager_agents WHERE name = 'DSH'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!((activity - 1.5).abs() < 1e-9, "got {activity}");
+        assert_eq!(last, 1_600);
     }
 
     #[test]

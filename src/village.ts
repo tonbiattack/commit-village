@@ -7,6 +7,14 @@ import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season
 import { stageFor } from './stage';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
+import {
+  ambientInterval,
+  completionBurst,
+  effectsAllowed,
+  sparkInterval,
+  villagerMood,
+  type VillagerMood,
+} from './villagerFx';
 import type { ActivityEvent, Agent, Building, RareVillager, VillageState } from './types';
 
 interface Villager {
@@ -40,6 +48,13 @@ interface AgentSprite {
   phase: number;
   working: boolean;
   resting: boolean;
+  id: number;
+  status: string;
+  mood: VillagerMood;
+  activity: number;
+  sparkTimer: number;
+  ambientTimer: number;
+  laptop: Container | null;
 }
 
 interface HouseEntry {
@@ -261,6 +276,63 @@ export class VillageRenderer {
         spin: (Math.random() - 0.5) * 5,
       });
     }
+  }
+
+  /** A small puff when a working agent finishes its turn. */
+  private spawnAgentBurst(agent: AgentSprite): void {
+    if (this.sparks.length >= 120) return;
+    for (let i = 0; i < 6; i += 1) {
+      const node = new Graphics().circle(0, 0, 1.6).fill(i % 2 === 0 ? 0xffd66b : 0xffffff);
+      node.x = agent.node.x + (Math.random() - 0.5) * 14;
+      node.y = agent.node.y - 16 + (Math.random() - 0.5) * 8;
+      this.fxLayer.addChild(node);
+      this.sparks.push({
+        node,
+        vx: (Math.random() - 0.5) * 30,
+        vy: -30 - Math.random() * 30,
+        life: 0,
+        maxLife: 0.6 + Math.random() * 0.3,
+        spin: 0,
+      });
+    }
+  }
+
+  /** A tiny sparkle above a working villager. */
+  private spawnAgentSpark(agent: AgentSprite): void {
+    const node = new Graphics().circle(0, 0, 1.5).fill(0xfff0b8, 0.95);
+    node.x = agent.node.x + (Math.random() - 0.5) * 10;
+    node.y = agent.node.y - 16;
+    this.fxLayer.addChild(node);
+    this.sparks.push({
+      node,
+      vx: (Math.random() - 0.5) * 12,
+      vy: -18 - Math.random() * 10,
+      gravity: -8,
+      life: 0,
+      maxLife: 0.8,
+      spin: 0,
+    });
+  }
+
+  /** "z" drifting up from a resting villager. */
+  private spawnRestMark(agent: AgentSprite): void {
+    const node = new Text({
+      text: "z",
+      style: {
+        fontFamily: "Segoe UI, sans-serif",
+        fontSize: 12,
+        fill: 0xdfe6ee,
+        stroke: { color: 0x14170f, width: 3 },
+      },
+    });
+    node.anchor.set(0.5, 1);
+    node.x = agent.node.x + 6;
+    node.y = agent.node.y - 18;
+    this.addActor(node, 1.8, (age) => {
+      node.y -= age * 10;
+      node.alpha = Math.max(0, 1 - age / 1.8);
+      node.scale.set(1 + age * 0.15);
+    });
   }
 
   /** Plays one short animation for a freshly synced activity event. */
@@ -914,7 +986,7 @@ export class VillageRenderer {
   private drawAgents(width: number, _height: number, baseY: number): void {
     if (!this.state) return;
     const agents = this.state.agents;
-    const signature = JSON.stringify(agents.map((a) => [a.id, a.name, a.status, a.repositoryId]));
+    const signature = JSON.stringify(agents.map((a) => [a.id, a.name, a.repositoryId]));
     if (signature === this.agentsSignature) return;
     this.agentsSignature = signature;
     for (const sprite of this.agents) sprite.node.destroy({ children: true });
@@ -938,11 +1010,16 @@ export class VillageRenderer {
         g.rect(-2.6, 0, 1.7, 2.6).fill(0x2d2a24);
         g.rect(0.9, 0, 1.7, 2.6).fill(0x2d2a24);
       }
-      if (working) {
-        g.rect(3.4, -6.5, 1.4, 4).fill(0x8a6a45);
-        g.rect(2.8, -8.6, 5.6, 2.2).fill(0x9aa3ad);
-      }
       node.addChild(g);
+      let laptop: Container | null = null;
+      if (working) {
+        const laptopGraphics = new Graphics();
+        laptopGraphics.rect(3.4, -6.5, 1.4, 4).fill(0x8a6a45);
+        laptopGraphics.rect(2.8, -8.6, 5.6, 2.2).fill(0x9aa3ad);
+        laptop = new Container();
+        laptop.addChild(laptopGraphics);
+        node.addChild(laptop);
+      }
       const label = new Text({
         text: agent.name,
         style: {
@@ -965,6 +1042,13 @@ export class VillageRenderer {
         phase: index * 1.7,
         working,
         resting,
+        id: agent.id,
+        status: agent.status,
+        mood: villagerMood(agent.status),
+        activity: agent.activity ?? 0,
+        sparkTimer: 0.6 + Math.random() * 1.4,
+        ambientTimer: 1.2 + Math.random() * 1.8,
+        laptop,
       });
     });
   }
@@ -1191,9 +1275,38 @@ export class VillageRenderer {
       }
     }
     if (this.animations) {
+      const liveAgents = new Map(this.state.agents.map((agent) => [agent.id, agent]));
+      const fxAllowed = effectsAllowed(this.agents.length, this.lowPower, this.animations);
       for (const agent of this.agents) {
+        const live = liveAgents.get(agent.id);
+        if (live) {
+          if (fxAllowed && completionBurst(agent.status, live.status)) this.spawnAgentBurst(agent);
+          agent.status = live.status;
+          agent.mood = villagerMood(live.status);
+          agent.activity = live.activity ?? agent.activity;
+          agent.working = agent.mood === "work";
+          agent.resting = agent.mood === "rest";
+          if (agent.laptop) agent.laptop.visible = agent.working;
+        }
         const bob = agent.resting ? 0.25 : agent.working ? 0.8 : 0.4;
         agent.node.y = agent.baseY + Math.sin(this.elapsed * (agent.working ? 6 : 2) + agent.phase) * bob;
+        if (!fxAllowed) continue;
+        const sparkEvery = sparkInterval(agent.mood, agent.activity);
+        if (sparkEvery !== null && this.sparks.length < 120) {
+          agent.sparkTimer -= deltaMs / 1000;
+          if (agent.sparkTimer <= 0) {
+            agent.sparkTimer += sparkEvery;
+            this.spawnAgentSpark(agent);
+          }
+        }
+        const ambientEvery = ambientInterval(agent.mood);
+        if (ambientEvery !== null && this.actors.length < 12) {
+          agent.ambientTimer -= deltaMs / 1000;
+          if (agent.ambientTimer <= 0) {
+            agent.ambientTimer += ambientEvery;
+            this.spawnRestMark(agent);
+          }
+        }
       }
       for (const sprite of this.rareSprites.values()) {
         sprite.x += sprite.dir * sprite.speed * (deltaMs / 1000);

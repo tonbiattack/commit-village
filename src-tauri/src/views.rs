@@ -289,11 +289,14 @@ pub struct AgentView {
     pub name: String,
     pub status: String,
     pub repository_id: Option<i64>,
+    /// Decayed event count: higher means the agent has been busy recently.
+    pub activity: f64,
+    pub last_event_at: i64,
 }
 
 pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, status, repository_id FROM villager_agents
+        "SELECT id, name, status, repository_id, activity, last_event_at FROM villager_agents
          WHERE account_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map(params![account_id], |row| {
@@ -302,6 +305,8 @@ pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> 
             name: row.get(1)?,
             status: row.get(2)?,
             repository_id: row.get(3)?,
+            activity: (row.get::<_, f64>(4)? * 10.0).round() / 10.0,
+            last_event_at: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)

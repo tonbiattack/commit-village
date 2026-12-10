@@ -167,6 +167,9 @@ export interface Agent {
   name: string;
   status: AgentStatus;
   repositoryId: number | null;
+  /** Recent event density (0..12): higher means the agent has been busy. */
+  activity: number;
+  lastEventAt: number;
 }
 
 export interface Facility {

@@ -7,8 +7,9 @@ describe("agents", () => {
     expect(AGENT_STATUSES.map(agentStatusLabel)).toEqual(["作業中", "待機", "休憩中"]);
   });
 
-  it("falls back to 待機 for unknown input", () => {
-    expect(agentStatusLabel("something")).toBe("待機");
+  it("labels idle as 待機 but does not guess unknown states", () => {
+    expect(agentStatusLabel("idle")).toBe("待機");
+    expect(agentStatusLabel("something")).toBe("不明");
   });
 
   it("colors working agents brighter than resting ones", () => {
