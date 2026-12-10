@@ -40,6 +40,15 @@ export interface Building {
   /** Custom position, 0..1 of the village length. null = auto layout. */
   position?: number | null;
   evolutions?: Evolution[];
+  /** PRs linked from commit messages, newest first. */
+  recentPrs?: PrLink[];
+}
+
+export interface PrLink {
+  number: number;
+  url: string;
+  message: string;
+  authoredAt: number;
 }
 
 export interface Wallet {

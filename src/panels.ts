@@ -2045,6 +2045,28 @@ export class Panel {
           button("活動量を見る", () => void this.open("stats")),
         ),
       ),
+      (building.recentPrs ?? []).length > 0
+        ? h(
+            "section",
+            { class: "card" },
+            h("h3", {}, "関連PR"),
+            h("p", { class: "muted" }, "コミットメッセージから拾ったプルリクエストです。"),
+            h(
+              "div",
+              { class: "pr-list" },
+              ...(building.recentPrs ?? []).map((pull) => {
+                const link = h(
+                  "button",
+                  { class: "pr-link", type: "button", title: pull.message },
+                  h("strong", {}, `#${pull.number}`),
+                  h("span", {}, pull.message.split("\n")[0]),
+                );
+                link.addEventListener("click", () => void api.openExternal(pull.url));
+                return link;
+              }),
+            ),
+          )
+        : null,
       h(
         "p",
         { class: "about muted" },

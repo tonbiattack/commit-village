@@ -182,6 +182,7 @@ export const api = {
   updateSettings,
   backupNow,
   exportCommitsCsv,
+  openExternal,
   setDemoMode,
   buyDecoration,
   prestige,
@@ -196,7 +197,6 @@ export const api = {
   activeAccount,
   showWindow,
   hideWindow,
-  openExternal,
   errorMessage,
   onEvent,
 };

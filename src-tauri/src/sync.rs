@@ -372,10 +372,11 @@ fn sync_repo(
         let author_login = commit.author.as_ref().map(|user| user.login.clone());
         let author_name = commit.commit.author.name.clone();
 
+        let pr_number = crate::prs::parse(&message);
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO commits
-                (repository_id, sha, author_login, author_name, authored_at, message, parents, branch, rewardable)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (repository_id, sha, author_login, author_name, authored_at, message, parents, branch, rewardable, pr_number)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 repo.id,
                 commit.sha,
@@ -385,7 +386,8 @@ fn sync_repo(
                 message,
                 parents,
                 default_branch,
-                if rewardable { 1 } else { 0 }
+                if rewardable { 1 } else { 0 },
+                pr_number,
             ],
         )?;
         if inserted == 0 {

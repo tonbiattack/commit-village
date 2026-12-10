@@ -1582,3 +1582,38 @@ label.toggle input:checked::after {
   flex-wrap: wrap;
   margin-top: 6px;
 }
+
+.pr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pr-link {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pr-link:hover {
+  border-color: var(--gold);
+}
+
+.pr-link strong {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-link span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
