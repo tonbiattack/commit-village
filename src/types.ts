@@ -204,6 +204,17 @@ export interface Snapshot {
 
 export type AgentStatus = "working" | "idle" | "resting";
 
+/** A villager's profession. Cosmetic; scholars and explorers learn a little faster. */
+export type AgentJob = "artisan" | "scholar" | "explorer";
+
+/** One career event, newest first in `Agent.career`. */
+export interface CareerEntry {
+  id: number;
+  kind: "created" | "job" | "renamed" | "retired" | "returned" | "level" | string;
+  detail: string;
+  at: number;
+}
+
 /** A named villager the user registered. Never inferred from commit data. */
 export interface PublicHouse {
   name: string;
@@ -231,6 +242,13 @@ export interface Agent {
   /** Recent event density (0..12): higher means the agent has been busy. */
   activity: number;
   lastEventAt: number;
+  /** Profession; cosmetic and chosen by the user. */
+  job: AgentJob;
+  xp: number;
+  level: number;
+  /** Non-zero when the villager retired; the row and career stay. */
+  retiredAt: number;
+  career: CareerEntry[];
 }
 
 /** Per-agent activity summary derived from status changes (seconds). */

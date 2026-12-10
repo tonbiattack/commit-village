@@ -59,6 +59,9 @@ pub fn record(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![account_id, agent_id, status, at, tokens.max(0)],
     )?;
+    // Careers are cosmetic: experience moves the villager's level, never the
+    // economy. Retired villagers keep their row, so this also works for them.
+    crate::villagers::award(conn, account_id, agent_id, crate::villagers::XP_PER_EVENT, at)?;
     Ok(())
 }
 

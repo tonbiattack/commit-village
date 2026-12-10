@@ -496,6 +496,14 @@ pub struct AgentView {
     /// Decayed event count: higher means the agent has been busy recently.
     pub activity: f64,
     pub last_event_at: i64,
+    /// artisan / scholar / explorer.
+    pub job: String,
+    pub xp: i64,
+    pub level: i64,
+    /// Non-zero when the villager has retired; the row stays for its history.
+    pub retired_at: i64,
+    /// Recent career events, newest first.
+    pub career: Vec<crate::villagers::HistoryEntry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -540,8 +548,9 @@ pub fn quests(conn: &Connection, account_id: &str, now: i64) -> AppResult<Vec<Qu
 
 pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, status, repository_id, activity, last_event_at FROM villager_agents
-         WHERE account_id = ?1 ORDER BY id",
+        "SELECT id, name, status, repository_id, activity, last_event_at, job, xp, level,
+                retired_at
+         FROM villager_agents WHERE account_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map(params![account_id], |row| {
         Ok(AgentView {
@@ -551,9 +560,18 @@ pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> 
             repository_id: row.get(3)?,
             activity: (row.get::<_, f64>(4)? * 10.0).round() / 10.0,
             last_event_at: row.get(5)?,
+            job: row.get(6)?,
+            xp: row.get(7)?,
+            level: row.get(8)?,
+            retired_at: row.get(9)?,
+            career: Vec::new(),
         })
     })?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let mut out = rows.collect::<Result<Vec<_>, _>>()?;
+    for agent in &mut out {
+        agent.career = crate::villagers::history(conn, account_id, agent.id)?;
+    }
+    Ok(out)
 }
 
 /// At most this many events are shipped to the frontend; the UI only plays a

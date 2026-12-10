@@ -2,7 +2,15 @@ let toolPreview = "";
 
 import * as api from "./api";
 import { formatGold, formatRate, formatTokens, languageLabel, levelProgress, relativeTime } from "./format";
-import { AGENT_STATUSES, agentStatusLabel } from "./agents";
+import {
+  AGENT_JOBS,
+  AGENT_STATUSES,
+  agentJobIcon,
+  agentJobLabel,
+  agentStatusLabel,
+  careerLabel,
+  careerProgress,
+} from "./agents";
 
 function minutes(seconds: number): string {
   if (seconds >= 3600) return `${(seconds / 3600).toFixed(1)}h`;
@@ -13,6 +21,7 @@ import { LANDMARKS } from "./landmarks";
 import { sparkline } from "./history";
 import type {
   Achievement,
+  AgentJob,
   Building,
   BuildingKind,
   Decoration,
@@ -1151,31 +1160,100 @@ export class Panel {
           await this.reload();
         });
       });
+      const jobSelect = h("select", {
+        class: "agent-job",
+        "aria-label": `${agent.name} の職業`,
+      });
+      for (const job of AGENT_JOBS) {
+        const option = h("option", { value: job }, `${agentJobIcon(job)} ${agentJobLabel(job)}`);
+        if (agent.job === job) option.selected = true;
+        jobSelect.append(option);
+      }
+      jobSelect.addEventListener("change", () => {
+        void this.run(async () => {
+          const next = await api.setAgentJob(agent.id, jobSelect.value as AgentJob);
+          this.state = next;
+          this.hooks.toast(`${agent.name} は${agentJobLabel(jobSelect.value)}になりました`);
+          await this.hooks.refresh();
+          await this.reload();
+        });
+      });
       const repo = agent.repositoryId
         ? state.buildings.find((b) => b.repositoryId === agent.repositoryId)?.name ?? "リポジトリ"
         : "未割当";
-      const remove = button(
-        "削除",
-        () => {
-          void this.run(async () => {
-            const next = await api.removeAgent(agent.id);
-            this.state = next;
-            this.hooks.toast(`${agent.name} を削除しました`);
-            await this.hooks.refresh();
-            await this.reload();
-          });
-        },
-        "linkish",
-      );
+      const actions = h("div", { class: "agent-actions" });
+      if (agent.retiredAt) {
+        actions.append(
+          button(
+            "復帰",
+            () => {
+              void this.run(async () => {
+                const next = await api.returnAgent(agent.id);
+                this.state = next;
+                this.hooks.toast(`${agent.name} が村に戻りました`);
+                await this.hooks.refresh();
+                await this.reload();
+              });
+            },
+            "linkish",
+          ),
+        );
+      } else {
+        actions.append(
+          button(
+            "引退",
+            () => {
+              void this.run(async () => {
+                const next = await api.removeAgent(agent.id);
+                this.state = next;
+                this.hooks.toast(`${agent.name} は引退しました（経歴は残ります）`);
+                await this.hooks.refresh();
+                await this.reload();
+              });
+            },
+            "linkish",
+          ),
+        );
+      }
+      const fill = h("span", { class: "agent-xp-fill" });
+      fill.style.width = `${Math.round(careerProgress(agent.xp, agent.level) * 100)}%`;
+      const career = h("div", { class: "agent-career" });
+      for (const event of agent.career.slice(0, 3)) {
+        career.append(
+          h(
+            "span",
+            { class: "career-chip", title: `${relativeTime(event.at)} ${event.detail}` },
+            careerLabel(event.kind),
+          ),
+        );
+      }
+      const rowClass = agent.retiredAt ? "agent-row retired" : "agent-row";
       agentList.append(
         h(
           "div",
-          { class: "agent-row" },
+          { class: rowClass },
           h("span", { class: `agent-dot ${agent.status}` }),
-          h("span", { class: "agent-name" }, agent.name),
-          statusSelect,
-          h("span", { class: "agent-repo muted" }, repo),
-          remove,
+          h(
+            "div",
+            { class: "agent-main" },
+            h(
+              "div",
+              { class: "agent-line" },
+              h("span", { class: "agent-name" }, agent.name),
+              h("span", { class: "agent-level" }, `Lv${agent.level}`),
+              h("span", { class: "agent-xp muted" }, `${agent.xp} XP`),
+            ),
+            h(
+              "div",
+              { class: "agent-line" },
+              jobSelect,
+              statusSelect,
+              h("span", { class: "agent-repo muted" }, repo),
+            ),
+            h("span", { class: "agent-xp-bar" }, fill),
+            career,
+          ),
+          actions,
         ),
       );
     }
@@ -1191,6 +1269,10 @@ export class Panel {
     for (const status of AGENT_STATUSES) {
       addStatus.append(h("option", { value: status }, agentStatusLabel(status)));
     }
+    const addJob = h("select", { class: "agent-job", "aria-label": "エージェントの職業" });
+    for (const job of AGENT_JOBS) {
+      addJob.append(h("option", { value: job }, `${agentJobIcon(job)} ${agentJobLabel(job)}`));
+    }
     const addRepo = h("select", { class: "agent-repo-select", "aria-label": "割り当てるリポジトリ" });
     addRepo.append(h("option", { value: "" }, "未割当"));
     for (const building of state.buildings) {
@@ -1201,7 +1283,7 @@ export class Panel {
       () => {
         void this.run(async () => {
           const repoId = addRepo.value ? Number(addRepo.value) : null;
-          const next = await api.addAgent(nameInput.value, addStatus.value, repoId);
+          const next = await api.addAgent(nameInput.value, addStatus.value, repoId, addJob.value as AgentJob);
           this.state = next;
           this.hooks.toast(`${nameInput.value.trim() || "エージェント"} を村人にしました`);
           await this.hooks.refresh();
@@ -1210,7 +1292,7 @@ export class Panel {
       },
       "primary",
     );
-    agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addRepo, add));
+    agentsCard.append(h("div", { class: "agent-form" }, nameInput, addStatus, addJob, addRepo, add));
     sections.push(agentsCard);
     sections.push(this.agentStatsCard(state));
     sections.push(this.publicCard());

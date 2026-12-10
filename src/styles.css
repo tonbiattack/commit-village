@@ -1742,3 +1742,90 @@ label.toggle input:checked::after {
   pointer-events: none;
   z-index: 30;
 }
+
+/* Villager careers (#80) -------------------------------------------------- */
+.agent-row {
+  align-items: flex-start;
+  padding: 6px 0;
+  border-top: 1px solid rgba(120, 132, 160, 0.12);
+}
+
+.agent-row .agent-dot {
+  margin-top: 7px;
+}
+
+.agent-row.retired {
+  opacity: 0.55;
+}
+
+.agent-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agent-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-level {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.14);
+  color: #ffd166;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.agent-xp {
+  font-size: 10px;
+}
+
+.agent-xp-bar {
+  display: block;
+  width: 100%;
+  max-width: 180px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(120, 132, 160, 0.18);
+  overflow: hidden;
+}
+
+.agent-xp-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ffd166, #ffb347);
+}
+
+.agent-career {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.career-chip {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(120, 140, 180, 0.12);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.agent-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-job {
+  max-width: 110px;
+}
