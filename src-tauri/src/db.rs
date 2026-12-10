@@ -98,7 +98,30 @@ pub const SCHEMA_V21: &str = r#"
 ALTER TABLE agent_activity ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
 "#;
 
-pub const SCHEMA_VERSION: i64 = 21;
+pub const SCHEMA_V22: &str = r#"
+-- Occasional village events (merchant, chest, traveller, festival). An event
+-- row is only ever read by the local account; nothing leaves the device.
+CREATE TABLE IF NOT EXISTS village_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id  TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    spawned_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    resolved_at INTEGER,
+    outcome     TEXT,
+    reward_gold INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_village_events_account
+    ON village_events(account_id, spawned_at DESC);
+-- Scheduling state: the spawn counter also seeds the deterministic sequence.
+CREATE TABLE IF NOT EXISTS event_state (
+    account_id    TEXT PRIMARY KEY,
+    spawn_count   INTEGER NOT NULL DEFAULT 0,
+    next_spawn_at INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+pub const SCHEMA_VERSION: i64 = 22;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -348,6 +371,7 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("onboarding_done", "false"),
     ("sound", "false"),
     ("token_effects", "true"),
+    ("events_enabled", "true"),
     ("production_enabled", "true"),
     ("reward_commit", "10"),
     ("reward_pr_merge", "50"),
@@ -444,6 +468,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 21 {
         conn.execute_batch(SCHEMA_V21)?;
+    }
+    if version < 22 {
+        conn.execute_batch(SCHEMA_V22)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

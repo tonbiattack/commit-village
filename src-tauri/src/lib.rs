@@ -10,6 +10,7 @@ mod commands;
 mod db;
 mod demo;
 mod error;
+mod events;
 mod evolutions;
 mod export;
 mod game;
@@ -86,6 +87,7 @@ pub fn run() {
             commands::save_token,
             commands::check_token_permissions,
             commands::clear_token,
+            commands::claim_event,
             commands::switch_account,
             commands::delete_local_data,
             commands::list_repositories,

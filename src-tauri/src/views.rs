@@ -218,6 +218,9 @@ pub struct PublicSettings {
     pub sound: bool,
     /// When true, villagers sparkle as their adapters report token usage.
     pub token_effects: bool,
+    /// When true, occasional visitors (merchant, chest, traveller, festival)
+    /// appear in the village.
+    pub random_events: bool,
     pub window_height: i64,
     pub balance_preset: String,
     pub time_of_day: String,
@@ -412,6 +415,8 @@ pub struct VillageState {
     pub rare: Vec<rare::RareView>,
     /// Per-agent activity summaries for the 活動量 panel.
     pub agent_stats: Vec<crate::agent_stats::AgentStatView>,
+    /// Recent activity and the occasional village event (at most one).
+    pub random_events: Vec<crate::events::RandomEventView>,
     /// Last known token permission report for the active account.
     pub auth: Option<TokenReportView>,
     /// Activity from the last 24 hours, newest first. The UI plays a short
@@ -614,6 +619,7 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         onboarding_done: settings.bool("onboarding_done"),
         sound: settings.bool("sound"),
         token_effects: settings.bool("token_effects"),
+        random_events: settings.bool("events_enabled"),
         window_height: settings.i64("window_height"),
         balance_preset: if settings.raw("balance_preset").is_empty() {
             "standard".to_string()
@@ -672,6 +678,11 @@ pub fn build_state(
     let achievements = achievements::refresh(conn, account_id, now)?;
     let rare_villagers = rare::collection(conn, account_id)?;
     let agent_stats = crate::agent_stats::stats_for(conn, account_id)?;
+    let random_events = if settings.bool("events_enabled") {
+        crate::events::active(conn, account_id, now)?
+    } else {
+        Vec::new()
+    };
 
     let account = conn
         .query_row(
@@ -978,6 +989,7 @@ pub fn build_state(
         achievements,
         rare: rare_villagers,
         agent_stats,
+        random_events,
         auth,
         recent_events,
         new_repositories,
@@ -1115,6 +1127,7 @@ pub fn empty_state(
         achievements: Vec::new(),
         rare: Vec::new(),
         agent_stats: Vec::new(),
+        random_events: Vec::new(),
         auth: None,
         recent_events: Vec::new(),
         new_repositories: Vec::new(),

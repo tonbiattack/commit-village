@@ -9,6 +9,7 @@ import type {
   AgentToolPreview,
   AgentToolTest,
   BuildingKind,
+  ClaimResult,
   DailyBonus,
   PublicSettings,
   RepoOption,
@@ -74,6 +75,9 @@ export const setVillageRepositories = (id: number, repositoryIds: number[]) =>
 export const buyDecoration = (id: string) => invoke<VillageState>('buy_decoration', { id });
 export const claimDailyBonus = () => invoke<DailyBonus>('claim_daily_bonus');
 export const claimQuest = (id: string) => invoke<VillageState>('claim_quest', { id });
+/// Claims an active village event. The reward is paid once; the caller
+/// refreshes the state afterwards.
+export const claimEvent = (id: number) => invoke<ClaimResult>('claim_event', { id });
 export const setScenery = (timeOfDay: string, season: string, weather: string) =>
   invoke<VillageState>('set_scenery', { timeOfDay, season, weather });
 
@@ -150,6 +154,7 @@ export const api = {
   checkTokenPermissions,
   claimDailyBonus,
   claimQuest,
+  claimEvent,
   setScenery,
   setBackfillDays,
   backfillHistory,

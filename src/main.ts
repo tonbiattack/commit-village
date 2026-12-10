@@ -29,6 +29,8 @@ const hoverTip = $<HTMLElement>("#hover-tip");
 const toast = $<HTMLElement>("#toast");
 const quest = $<HTMLElement>("#quest");
 const newRepos = $<HTMLButtonElement>("#new-repos");
+const eventPill = $<HTMLButtonElement>("#event-pill");
+let eventExpiresAt = 0;
 const stageChip = $<HTMLElement>("#stage");
 const renownChip = $<HTMLElement>("#renown");
 const timelapseLabel = $<HTMLElement>("#timelapse-label");
@@ -168,6 +170,7 @@ function updateHud(next: VillageState): void {
 
   celebrateChanges(next);
   playActivityEvents(next);
+  updateEventPill(next);
 
   if (!next.sync.running) {
     if (next.sync.lastError) {
@@ -185,6 +188,67 @@ function updateHud(next: VillageState): void {
   }
 }
 
+
+function span(className: string, text: string): HTMLSpanElement {
+  const node = document.createElement("span");
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function clockText(expiresAt: number): string {
+  const left = Math.max(0, Math.ceil((expiresAt * 1000 - Date.now()) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+/**
+ * A single small pill for the currently active village event. Clicking it
+ * claims the reward; the event disappears on its own when the timer runs out,
+ * so ignoring it is always safe.
+ */
+function updateEventPill(next: VillageState): void {
+  const event = next.randomEvents?.[0];
+  if (!event) {
+    eventPill.hidden = true;
+    eventExpiresAt = 0;
+    return;
+  }
+  const icons: Record<string, string> = { merchant: "🛒", chest: "🎁", traveler: "🧳", festival: "🏮" };
+  eventExpiresAt = event.expiresAt;
+  eventPill.hidden = false;
+  eventPill.dataset.kind = event.kind;
+  eventPill.title = `${event.message}\n受け取ると +${formatGold(event.rewardGold)} G`;
+  eventPill.replaceChildren(
+    span("event-icon", icons[event.kind] ?? "✨"),
+    span("event-label", event.label),
+    span("event-gain", `+${formatGold(event.rewardGold)} G`),
+    span("event-clock", clockText(event.expiresAt)),
+  );
+  eventPill.classList.remove("pulse");
+  // Restart the attention pulse for every newly arrived event.
+  void eventPill.offsetWidth;
+  eventPill.classList.add("pulse");
+}
+
+async function claimEvent(): Promise<void> {
+  const event = state?.randomEvents?.[0];
+  if (!event || eventPill.disabled) return;
+  eventPill.disabled = true;
+  try {
+    const result = await api.claimEvent(event.id);
+    if (result.gold > 0) {
+      sfx.play("coin");
+      showToast(`${result.label} +${formatGold(result.gold)} G`);
+    } else if (result.expired) {
+      showToast("できごとは終わっていました");
+    }
+    await refresh();
+  } catch (error) {
+    showToast(api.errorMessage(error), "error");
+  } finally {
+    eventPill.disabled = false;
+  }
+}
 async function refresh(): Promise<void> {
   try {
     const next = await api.getState();
@@ -528,8 +592,18 @@ syncButton.addEventListener("click", () => void sync());
 $("#btn-stats").addEventListener("click", () => void panel.toggle("stats"));
 $("#btn-settings").addEventListener("click", () => void panel.toggle("settings"));
 newRepos.addEventListener("click", () => void panel.open("settings"));
+eventPill.addEventListener("click", () => void claimEvent());
 $("#btn-hide").addEventListener("click", () => void api.hideWindow());
 $("#panel-close").addEventListener("click", () => panel.close());
+window.setInterval(() => {
+  if (!eventExpiresAt) return;
+  const clock = eventPill.querySelector(".event-clock");
+  if (clock) clock.textContent = clockText(eventExpiresAt);
+  if (eventExpiresAt - Math.floor(Date.now() / 1000) <= 0) {
+    eventPill.hidden = true;
+    eventExpiresAt = 0;
+  }
+}, 1000);
 
 // Right-clicking the strip opens settings, matching common tray-strip apps.
 scene.addEventListener("contextmenu", (event) => {
