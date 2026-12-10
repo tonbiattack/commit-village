@@ -1205,6 +1205,151 @@ export class Panel {
       ),
     );
 
+    // Local Git ------------------------------------------------------------
+    {
+      const card = h("section", { class: "card" }, h("h3", {}, "ローカルGit"));
+      card.append(
+        h(
+          "p",
+          { class: "muted" },
+          "登録したフォルダのコミットを数秒で村に反映します（未pushでも可）。読み取り専用で監視し、push後のGitHub同期とはSHAで重複排除します。",
+        ),
+      );
+      const rows = h("div", { class: "local-list" });
+      const options = state.villageRepositories.map((repo) => ({
+        id: repo.id,
+        label: repo.fullName,
+      }));
+      for (const local of state.localRepos) {
+        const select = document.createElement("select");
+        select.className = "local-select";
+        select.setAttribute("aria-label", `${local.path} の割り当て`);
+        const none = document.createElement("option");
+        none.value = "";
+        none.textContent = "割り当てなし（記録のみ）";
+        select.append(none);
+        for (const option of options) {
+          const node = document.createElement("option");
+          node.value = String(option.id);
+          node.textContent = option.label;
+          select.append(node);
+        }
+        select.value = local.repositoryId ? String(local.repositoryId) : "";
+        select.addEventListener("change", () => {
+          void this.run(async () => {
+            await api.setLocalRepoRepository(local.id, select.value ? Number(select.value) : null);
+            this.hooks.toast("割り当てを変更しました");
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        });
+        rows.append(
+          h(
+            "div",
+            { class: "local-row" },
+            h("div", { class: "local-path", title: local.path }, local.path),
+            h(
+              "div",
+              { class: "local-controls" },
+              select,
+              checkbox("監視", local.enabled, (checked) => {
+                void this.run(async () => {
+                  await api.setLocalRepoEnabled(local.id, checked);
+                  await this.hooks.refresh();
+                  await this.reload();
+                });
+              }),
+              button(
+                "削除",
+                () => {
+                  void this.run(async () => {
+                    await api.removeLocalRepo(local.id);
+                    this.hooks.toast("監視をやめました");
+                    await this.hooks.refresh();
+                    await this.reload();
+                  });
+                },
+                "button",
+              ),
+            ),
+            local.lastError ? h("p", { class: "error" }, local.lastError) : null,
+          ),
+        );
+      }
+      if (state.localRepos.length === 0) {
+        rows.append(h("p", { class: "muted" }, "まだ監視しているフォルダはありません。"));
+      }
+      const pathInput = h("input", {
+        type: "text",
+        class: "local-input",
+        placeholder: "C:\\path\\to\\repo",
+      });
+      const assign = document.createElement("select");
+      assign.className = "local-select";
+      assign.setAttribute("aria-label", "追加するフォルダの割り当て");
+      const assignNone = document.createElement("option");
+      assignNone.value = "";
+      assignNone.textContent = "割り当てなし";
+      assign.append(assignNone);
+      for (const option of options) {
+        const node = document.createElement("option");
+        node.value = String(option.id);
+        node.textContent = option.label;
+        assign.append(node);
+      }
+      card.append(
+        rows,
+        h(
+          "div",
+          { class: "local-form" },
+          pathInput,
+          assign,
+          button(
+            "監視を追加",
+            () => {
+              void this.run(async () => {
+                const path = pathInput.value.trim();
+                if (!path) {
+                  this.hooks.toast("フォルダを入力してください", "error");
+                  return;
+                }
+                await api.addLocalRepo(path, assign.value ? Number(assign.value) : null);
+                pathInput.value = "";
+                this.hooks.toast("監視を開始しました");
+                await this.hooks.refresh();
+                await this.reload();
+              });
+            },
+            "primary",
+          ),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          button(
+            "今すぐ確認",
+            () => {
+              void this.run(async () => {
+                const count = await api.pollLocalRepos();
+                this.hooks.toast(
+                  count > 0 ? `${count} 件を反映しました` : "新しいコミットはありません",
+                );
+                await this.hooks.refresh();
+                await this.reload();
+              });
+            },
+            "button",
+          ),
+        ),
+        h(
+          "p",
+          { class: "muted" },
+          "worktree はフォルダごとに登録してください。WSL は見えるパス（\\\\wsl$\\...）を指定します。監視を止めている間のコミットは、再開後の確認でまとめて反映されます。割り当てなしのフォルダは記録だけで、報酬は発生しません。",
+        ),
+      );
+      sections.push(card);
+    }
+
     // Building kinds -------------------------------------------------------
     const kindRows = h("div", { class: "kind-list" });
     for (const building of state.buildings) {
