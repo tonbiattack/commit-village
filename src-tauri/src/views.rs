@@ -408,6 +408,8 @@ pub struct VillageState {
     pub catalog: Vec<DecorationView>,
     pub achievements: Vec<AchievementView>,
     pub rare: Vec<rare::RareView>,
+    /// Per-agent activity summaries for the 活動量 panel.
+    pub agent_stats: Vec<crate::agent_stats::AgentStatView>,
     /// Last known token permission report for the active account.
     pub auth: Option<TokenReportView>,
     /// Activity from the last 24 hours, newest first. The UI plays a short
@@ -666,6 +668,7 @@ pub fn build_state(
     // returned below must already include that reward.
     let achievements = achievements::refresh(conn, account_id, now)?;
     let rare_villagers = rare::collection(conn, account_id)?;
+    let agent_stats = crate::agent_stats::stats_for(conn, account_id)?;
 
     let account = conn
         .query_row(
@@ -971,6 +974,7 @@ pub fn build_state(
         catalog,
         achievements,
         rare: rare_villagers,
+        agent_stats,
         auth,
         recent_events,
         new_repositories,
@@ -1107,6 +1111,7 @@ pub fn empty_state(
         decorations: Vec::new(),
         achievements: Vec::new(),
         rare: Vec::new(),
+        agent_stats: Vec::new(),
         auth: None,
         recent_events: Vec::new(),
         new_repositories: Vec::new(),

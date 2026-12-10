@@ -557,6 +557,8 @@ fn apply_add_agent(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![account_id, name, status, repository_id, crate::now_ts()],
     )?;
+    let id = conn.last_insert_rowid();
+    crate::agent_stats::record(conn, account_id, id, status, crate::now_ts())?;
     Ok(())
 }
 
@@ -564,12 +566,22 @@ fn apply_update_agent(conn: &Connection, account_id: &str, id: i64, status: &str
     if !valid_agent_status(status) {
         return Err(AppError::msg("状態を選んでください"));
     }
-    let changed = conn.execute(
+    let previous: Option<String> = conn
+        .query_row(
+            "SELECT status FROM villager_agents WHERE id = ?1 AND account_id = ?2",
+            params![id, account_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(previous) = previous else {
+        return Err(AppError::msg("その村人は見つかりません"));
+    };
+    conn.execute(
         "UPDATE villager_agents SET status = ?3 WHERE id = ?1 AND account_id = ?2",
         params![id, account_id, status],
     )?;
-    if changed == 0 {
-        return Err(AppError::msg("その村人は見つかりません"));
+    if previous != status {
+        crate::agent_stats::record(conn, account_id, id, status, crate::now_ts())?;
     }
     Ok(())
 }

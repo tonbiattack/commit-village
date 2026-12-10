@@ -106,19 +106,24 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
             .ok(),
         None => None,
     };
-    let existing: Option<(i64, f64, i64)> = conn
+    let existing: Option<(i64, f64, i64, String)> = conn
         .query_row(
-            "SELECT id, activity, last_event_at FROM villager_agents
+            "SELECT id, activity, last_event_at, status FROM villager_agents
              WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE",
             params![account, event.agent],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .ok();
     let activity = existing
-        .map(|(_, previous, last)| next_activity(previous, last, now))
+        .as_ref()
+        .map(|(_, previous, last, _)| next_activity(*previous, *last, now))
         .unwrap_or(1.0);
+    let mut recorded: Option<(i64, String)> = None;
     match existing {
-        Some((agent_id, _, _)) => {
+        Some((agent_id, _, _, previous_status)) => {
+            if previous_status != event.status {
+                recorded = Some((agent_id, event.status.clone()));
+            }
             conn.execute(
                 "UPDATE villager_agents
                  SET status = ?1, last_seen_at = ?2,
@@ -135,7 +140,12 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1.0, ?5)",
                 params![account, event.agent, event.status, repository_id, now],
             )?;
+            let agent_id = conn.last_insert_rowid();
+            crate::agent_stats::record(conn, account, agent_id, &event.status, now)?;
         }
+    }
+    if let Some((agent_id, status)) = recorded {
+        crate::agent_stats::record(conn, account, agent_id, &status, now)?;
     }
     conn.execute(
         "INSERT OR IGNORE INTO agent_events_applied (id, applied_at) VALUES (?1, ?2)",

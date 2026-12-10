@@ -213,6 +213,19 @@ export interface Agent {
   lastEventAt: number;
 }
 
+/** Per-agent activity summary derived from status changes (seconds). */
+export interface AgentStat {
+  agentId: number;
+  name: string;
+  status: AgentStatus;
+  sessionsToday: number;
+  completionsWeek: number;
+  activeToday: number;
+  activeWeek: number;
+  /** Working seconds for the last 7 days, oldest first. */
+  busy: number[];
+}
+
 /** Extra plots bought with gold. */
 export interface Land {
   plots: number;
@@ -358,6 +371,7 @@ export interface VillageState {
   achievements: Achievement[];
   rare: RareVillager[];
   agents: Agent[];
+  agentStats: AgentStat[];
   quests: Quest[];
   prestige: Prestige;
   facilities: Facility[];
