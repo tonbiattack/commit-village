@@ -1606,6 +1606,16 @@ pub fn spawn_scheduler(app: AppHandle) {
     });
 }
 
+/// Runs a backup immediately, even when today's file already exists. The UI
+/// uses this for the "今すぐバックアップ" button.
+#[tauri::command]
+pub fn backup_now(app: AppHandle) -> AppResult<Option<String>> {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    let path = crate::backup::run(&conn, &state.data_dir, crate::now_ts(), true)?;
+    Ok(path.map(|path| path.to_string_lossy().into_owned()))
+}
+
 fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
     // Local agent events are cheap to read, so they are applied on every tick
@@ -1613,8 +1623,10 @@ fn scheduler_tick(app: &AppHandle) -> AppResult<()> {
     {
         let data_dir = state.data_dir.clone();
         let conn = lock(&state.db);
+        let now = crate::now_ts();
+        // Daily backup; returns immediately when today's file already exists.
+        let _ = crate::backup::run(&conn, &data_dir, now, false);
         if let Ok(Some(account)) = active_account(&conn) {
-            let now = crate::now_ts();
             let applied = crate::agent_events::poll(&conn, &account, &data_dir, now)?;
             let expired = crate::agent_events::expire(&conn, &account, now)?;
             // Local Git polling is read-only and returns immediately when no

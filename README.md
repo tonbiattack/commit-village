@@ -257,6 +257,16 @@ $env:COMMIT_VILLAGE_LIVE_TOKEN = (gh auth token)
 cargo test --manifest-path src-tauri\Cargo.toml live_github -- --ignored --nocapture
 ```
 
+## バックアップと復元
+
+村のデータは SQLite 1ファイルです。設定の「データ」から自動バックアップを有効にすると、
+起動時と日付が変わったタイミングで `backups/` に1日1回のコピーを作り、直近7世代だけ残します。
+
+- 保存先: 既定はデータフォルダ内の `backups/`。設定から任意のフォルダに変更できます
+- 手動: 「今すぐバックアップ」で、その日のコピーを上書きして保存します
+- 復元: アプリを終了し、`%APPDATA%\dev.tonbiattack.commit-village\commit-village.db` を
+  バックアップファイルで置き換えてから起動します（置き換え前に現在のDBも退避してください）
+
 ## プライバシー
 
 - GitHub API へ送るのは認証トークンと通常の GET リクエストのみ

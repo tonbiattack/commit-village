@@ -172,6 +172,11 @@ pub struct PublicSettings {
     pub notify_level_up: bool,
     pub notify_quest_ready: bool,
     pub notification_preset: String,
+    pub backup_enabled: bool,
+    /// Empty when the default `<data dir>/backups` is used.
+    pub backup_dir: String,
+    /// Local date of the newest backup, e.g. `2026-12-10`.
+    pub backup_last_date: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -568,6 +573,9 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
             "off" => "off".into(),
             _ => "aggregate".into(),
         },
+        backup_enabled: notify_enabled(settings, "backup_enabled"),
+        backup_dir: settings.raw("backup_dir").trim().to_string(),
+        backup_last_date: settings.raw(crate::backup::KEY_LAST).to_string(),
     }
 }
 

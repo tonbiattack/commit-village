@@ -4,6 +4,7 @@ mod achievements;
 mod agent_events;
 mod agent_setup;
 mod backfill;
+mod backup;
 mod commands;
 mod db;
 mod demo;
@@ -49,6 +50,8 @@ pub fn run() {
                 db::set_setting(&conn, "demo_mode", "true")?;
                 db::set_setting(&conn, "onboarding_done", "true")?;
             }
+            // One backup per day; cheap when today's file already exists.
+            let _ = backup::run(&conn, &data_dir, now_ts(), false);
             app.manage(AppState::new(conn, data_dir.clone()));
 
             // The window starts hidden. The frontend reveals it through
@@ -118,6 +121,7 @@ pub fn run() {
             commands::set_local_repo_repository,
             commands::poll_local_repos,
             commands::agent_tools,
+            commands::backup_now,
             commands::preview_agent_tool,
             commands::apply_agent_tool,
             commands::revert_agent_tool,
@@ -131,5 +135,5 @@ pub fn run() {
             commands::show_window,
         ])
         .run(tauri::generate_context!())
-        .expect("Commit Village の起動に失敗しました");
+        .expect("Commit Village 縺ｮ襍ｷ蜍輔↓螟ｱ謨励＠縺ｾ縺励◆");
 }

@@ -15,6 +15,7 @@ import type {
   RepoOption,
   Quest,
   SetupStatus,
+  PublicSettings,
   VillageState,
 } from "./types";
 
@@ -1494,6 +1495,13 @@ export class Panel {
 
     // Demo / data ----------------------------------------------------------
     const dataCard = h("section", { class: "card" }, h("h3", {}, "データ"));
+    const backupInput = h("input", {
+      type: "text",
+      class: "local-input",
+      placeholder: "既定: データフォルダ\\backups",
+    });
+    backupInput.value = state.settings.backupDir;
+    backupInput.setAttribute("aria-label", "バックアップの保存先");
     dataCard.append(
       checkbox("デモモード", state.settings.demoMode, async (checked) => {
         await this.run(async () => {
@@ -1507,6 +1515,42 @@ export class Panel {
         "p",
         { class: "field-hint" },
         "デモは架空のアカウントで動きます。実データとは分離され、解除すると元の村に戻ります。",
+      ),
+      checkbox("自動バックアップ（1日1回・7世代）", state.settings.backupEnabled, (checked) =>
+        void this.updateSetting("backup_enabled", checked),
+      ),
+      h(
+        "div",
+        { class: "local-form" },
+        backupInput,
+        button("保存先を保存", async () => {
+          const value = backupInput.value.trim();
+          await this.run(async () => {
+            await api.updateSettings({ backup_dir: value } as unknown as Partial<PublicSettings>);
+            this.hooks.toast(value ? "保存先を変更しました" : "保存先を既定に戻しました");
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        }),
+      ),
+      h(
+        "p",
+        { class: "field-hint" },
+        state.settings.backupLastDate
+          ? `最後のバックアップ: ${state.settings.backupLastDate}`
+          : "まだバックアップはありません。",
+      ),
+      h(
+        "div",
+        { class: "row" },
+        button("今すぐバックアップ", async () => {
+          await this.run(async () => {
+            const path = await api.backupNow();
+            this.hooks.toast(path ? `バックアップを保存しました: ${path}` : "バックアップを保存できませんでした");
+            await this.hooks.refresh();
+            await this.reload();
+          });
+        }),
       ),
       h(
         "div",
