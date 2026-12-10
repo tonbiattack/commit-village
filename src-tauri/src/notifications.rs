@@ -193,6 +193,7 @@ mod tests {
             kind_manual: false,
             position: None,
             evolutions: Vec::new(),
+            recent_prs: Vec::new(),
         }
     }
 

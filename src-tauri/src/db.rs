@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS seasonal_collectibles (
 );
 "#;
 
+const SCHEMA_V19: &str = r#"
+ALTER TABLE commits ADD COLUMN pr_number INTEGER;
+"#;
+
 const SCHEMA_V18: &str = r#"
 CREATE TABLE IF NOT EXISTS local_repos (
     id               INTEGER PRIMARY KEY,
@@ -76,7 +80,7 @@ CREATE TABLE IF NOT EXISTS local_repos (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -411,6 +415,10 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 18 {
         conn.execute_batch(SCHEMA_V18)?;
+    }
+    if version < 19 {
+        conn.execute_batch(SCHEMA_V19)?;
+        crate::prs::backfill(conn)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

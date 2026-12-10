@@ -44,6 +44,17 @@ pub struct BuildingView {
     pub position: Option<f64>,
     /// Evolution tiers offered at this building's kind and level.
     pub evolutions: Vec<EvolutionView>,
+    /// Pull requests linked from this building's commit messages, newest first.
+    pub recent_prs: Vec<PrLinkView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrLinkView {
+    pub number: i64,
+    pub url: String,
+    pub message: String,
+    pub authored_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +74,37 @@ pub struct EvolutionView {
     pub required_level: i64,
     pub chosen: Option<String>,
     pub options: Vec<EvolutionOptionView>,
+}
+
+fn pr_links(
+    conn: &Connection,
+    repository_id: i64,
+    html_url: Option<String>,
+    masked: bool,
+    cache: &std::cell::RefCell<std::collections::HashMap<i64, Vec<crate::prs::LinkedPull>>>,
+) -> Vec<PrLinkView> {
+    if masked {
+        return Vec::new();
+    }
+    let Some(base) = html_url else {
+        return Vec::new();
+    };
+    let entries = {
+        let mut cache = cache.borrow_mut();
+        cache
+            .entry(repository_id)
+            .or_insert_with(|| crate::prs::recent_for(conn, repository_id, 5).unwrap_or_default())
+            .clone()
+    };
+    entries
+        .into_iter()
+        .map(|pull| PrLinkView {
+            number: pull.number,
+            url: format!("{base}/pull/{}", pull.number),
+            message: pull.message,
+            authored_at: pull.authored_at,
+        })
+        .collect()
 }
 
 fn evolution_views(
@@ -639,6 +681,8 @@ pub fn build_state(
             row.get::<_, String>(2)?,
         ))
     })?;
+    let pr_cache: std::cell::RefCell<std::collections::HashMap<i64, Vec<crate::prs::LinkedPull>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     let mut chosen_evolutions: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     for row in evolution_rows {
@@ -721,6 +765,13 @@ pub fn build_state(
                 .get(&("building".to_string(), repository_id.to_string()))
                 .copied(),
             evolutions: evolution_views(repository_id, &kind_string, &chosen_evolutions),
+            recent_prs: pr_links(
+                conn,
+                repository_id,
+                row.get::<_, Option<String>>(9)?,
+                masked,
+                &pr_cache,
+            ),
         })
     })?;
     let mut buildings = Vec::new();
@@ -1366,6 +1417,45 @@ mod tests {
             .catalog
             .iter()
             .all(|decoration| decoration.position.is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn linked_pull_requests_appear_unless_masked() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        crate::game::ensure_building(&conn, 2, Some("TypeScript"))?;
+        conn.execute(
+            "UPDATE repositories SET html_url = 'https://github.com/alice/public' WHERE id = 2",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO commits (repository_id, sha, authored_at, message, branch, rewardable, pr_number)
+             VALUES (2, 'abc', 1765000000, 'feat: quests (#7)', 'main', 1, 7)",
+            [],
+        )?;
+
+        let state = build_state(&conn, "a", false, false, &RuntimeSync::default())?;
+        let building = state
+            .buildings
+            .iter()
+            .find(|building| building.repository_id == 2)
+            .expect("building");
+        assert_eq!(building.recent_prs.len(), 1);
+        assert_eq!(building.recent_prs[0].number, 7);
+        assert_eq!(
+            building.recent_prs[0].url,
+            "https://github.com/alice/public/pull/7"
+        );
+
+        // Masking hides private repositories only; this one is public.
+        let masked = build_state(&conn, "a", true, false, &RuntimeSync::default())?;
+        let building = masked
+            .buildings
+            .iter()
+            .find(|building| building.repository_id == 2)
+            .expect("building");
+        assert_eq!(building.recent_prs.len(), 1);
         Ok(())
     }
 

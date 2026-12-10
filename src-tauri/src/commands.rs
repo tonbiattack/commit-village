@@ -1792,6 +1792,24 @@ pub async fn save_village_image(app: AppHandle, data_base64: String) -> AppResul
     blocking(app, move |_app| save_image(&data_base64)).await
 }
 
+/// Opens an http(s) link in the user's browser.
+#[tauri::command]
+pub fn open_external(url: String) -> AppResult<()> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err(AppError::msg("外部リンクは http(s) の URL だけ開けます"));
+    }
+    #[cfg(windows)]
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", trimmed])
+        .spawn()?;
+    #[cfg(not(windows))]
+    std::process::Command::new("xdg-open")
+        .arg(trimmed)
+        .spawn()?;
+    Ok(())
+}
+
 /// Writes every fetched commit to a CSV file and returns its path.
 #[tauri::command]
 pub async fn export_commits_csv(app: AppHandle) -> AppResult<String> {

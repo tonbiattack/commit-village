@@ -17,6 +17,7 @@ mod kinds;
 mod local_git;
 mod notifications;
 mod panel;
+mod prs;
 mod quests;
 mod rare;
 mod seasons;
@@ -129,6 +130,7 @@ pub fn run() {
             commands::test_agent_tool,
             commands::save_village_image,
             commands::export_commits_csv,
+            commands::open_external,
             commands::claim_daily_bonus,
             commands::claim_quest,
             commands::sync_now,
