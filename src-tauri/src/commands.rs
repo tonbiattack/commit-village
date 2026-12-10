@@ -1792,6 +1792,37 @@ pub async fn save_village_image(app: AppHandle, data_base64: String) -> AppResul
     blocking(app, move |_app| save_image(&data_base64)).await
 }
 
+/// Scans the configured folder (default: the user profile) for Git checkouts
+/// whose origin is a GitHub repository of the active account.
+#[tauri::command]
+pub async fn scan_local_repositories(app: AppHandle) -> AppResult<Vec<views::LocalRepoView>> {
+    blocking(app, |app| {
+        let state = app.state::<AppState>();
+        let conn = lock(&state.db);
+        let account =
+            active_account(&conn)?.ok_or_else(|| AppError::msg("アカウントがありません"))?;
+        let configured = db::get_setting(&conn, "local_scan_root")?;
+        let root = configured
+            .filter(|value| !value.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(crate::localscan::default_root);
+        let found = crate::localscan::scan(&root, 3);
+        let matches = crate::localscan::matched(&conn, &account, &found)?;
+        Ok(found
+            .into_iter()
+            .zip(matches)
+            .map(|(repo, (repository_id, selected))| views::LocalRepoView {
+                path: repo.path,
+                full_name: repo.full_name,
+                remote: repo.remote,
+                repository_id,
+                selected,
+            })
+            .collect())
+    })
+    .await
+}
+
 /// Opens an http(s) link in the user's browser.
 #[tauri::command]
 pub fn open_external(url: String) -> AppResult<()> {

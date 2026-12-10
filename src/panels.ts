@@ -11,6 +11,7 @@ import type {
   Building,
   BuildingKind,
   Decoration,
+  LocalGitRepo,
   RareVillager,
   RepoOption,
   Quest,
@@ -94,6 +95,7 @@ export class Panel {
   private state: VillageState | null = null;
   private setup: SetupStatus | null = null;
   private repos: RepoOption[] | null = null;
+  private scanResults: LocalGitRepo[] | null = null;
   private repoError: string | null = null;
   private includePrivate = false;
   private busy = false;
@@ -149,6 +151,50 @@ export class Panel {
       return;
     }
     this.render();
+  }
+
+  /** Rows found by the local folder scan; kept across re-renders. */
+  private scanList(): HTMLElement | null {
+    const results = this.scanResults;
+    if (!results) return null;
+    const list = h("div", { class: "repo-list" });
+    if (results.length === 0) {
+      list.append(h("p", { class: "muted" }, "GitHub のリモートがあるフォルダは見つかりませんでした。"));
+      return list;
+    }
+    for (const local of results) {
+      const status = h(
+        "span",
+        { class: "muted" },
+        local.repositoryId < 0 ? "未追跡" : local.selected ? "追加済み" : "未選択",
+      );
+      const add = h("button", { class: "button", type: "button" }, local.selected ? "追加済み" : "追加");
+      add.disabled = local.repositoryId < 0 || local.selected;
+      add.addEventListener("click", () => {
+        void this.run(async () => {
+          const all = await api.listRepositories(false, false);
+          const selection = new Set(all.filter((repo) => repo.selected).map((repo) => repo.id));
+          selection.add(local.repositoryId);
+          await api.setRepositorySelection(Array.from(selection));
+          local.selected = true;
+          status.textContent = "追加済み";
+          add.textContent = "追加済み";
+          add.disabled = true;
+          this.hooks.toast(`${local.fullName} を追加しました`);
+          await this.hooks.refresh();
+        });
+      });
+      list.append(
+        h(
+          "div",
+          { class: "repo-row" },
+          h("span", { class: "repo-name", title: local.path }, local.fullName),
+          status,
+          add,
+        ),
+      );
+    }
+    return list;
   }
 
   private render(): void {
@@ -541,6 +587,25 @@ export class Panel {
           );
         }
       }
+      repoCard.append(
+        h("h4", {}, "ローカルのフォルダから探す"),
+        h(
+          "p",
+          { class: "muted" },
+          "GitHub のリモートが設定された Git フォルダを探して、追跡対象に追加できます（読み取りのみ）。",
+        ),
+        h(
+          "div",
+          { class: "row" },
+          button("ローカルのリポジトリを探す", async () => {
+            await this.run(async () => {
+              this.scanResults = await api.scanLocalRepositories();
+              this.render();
+            });
+          }),
+        ),
+        this.scanList() ?? "",
+      );
       sections.push(repoCard);
     }
 

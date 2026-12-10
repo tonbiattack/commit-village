@@ -60,6 +60,7 @@ impl Settings {
         "notification_preset",
         "backup_enabled",
         "backup_dir",
+        "local_scan_root",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not

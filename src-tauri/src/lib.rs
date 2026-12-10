@@ -15,6 +15,7 @@ mod game;
 mod github;
 mod kinds;
 mod local_git;
+mod localscan;
 mod notifications;
 mod panel;
 mod prs;
@@ -131,6 +132,7 @@ pub fn run() {
             commands::save_village_image,
             commands::export_commits_csv,
             commands::open_external,
+            commands::scan_local_repositories,
             commands::claim_daily_bonus,
             commands::claim_quest,
             commands::sync_now,
