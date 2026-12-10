@@ -7,6 +7,7 @@ mod commands;
 mod db;
 mod demo;
 mod error;
+mod evolutions;
 mod game;
 mod github;
 mod kinds;
@@ -97,6 +98,7 @@ pub fn run() {
             commands::prestige,
             commands::upgrade_facility,
             commands::buy_land,
+            commands::evolve_building,
             commands::create_village,
             commands::rename_village,
             commands::delete_village,

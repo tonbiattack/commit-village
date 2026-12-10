@@ -42,6 +42,59 @@ pub struct BuildingView {
     pub kind_manual: bool,
     /// Custom position as a fraction of the village length. `None` = auto.
     pub position: Option<f64>,
+    /// Evolution tiers offered at this building's kind and level.
+    pub evolutions: Vec<EvolutionView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvolutionOptionView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub cost: i64,
+    pub bonus_percent: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvolutionView {
+    pub tier: i64,
+    pub required_level: i64,
+    pub chosen: Option<String>,
+    pub options: Vec<EvolutionOptionView>,
+}
+
+fn evolution_views(
+    repository_id: i64,
+    kind: &str,
+    chosen: &std::collections::HashMap<String, String>,
+) -> Vec<EvolutionView> {
+    let Some(entry) = crate::evolutions::paths(kind) else {
+        return Vec::new();
+    };
+    entry
+        .paths
+        .iter()
+        .map(|path| EvolutionView {
+            tier: path.tier,
+            required_level: path.required_level,
+            chosen: chosen
+                .get(&format!("{repository_id}:{}", path.tier))
+                .cloned(),
+            options: path
+                .branches
+                .iter()
+                .map(|branch| EvolutionOptionView {
+                    id: branch.id.to_string(),
+                    name: branch.name.to_string(),
+                    description: branch.description.to_string(),
+                    cost: branch.cost,
+                    bonus_percent: branch.bonus_percent,
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -495,6 +548,22 @@ pub fn build_state(
 
     let mut placements: std::collections::HashMap<(String, String), f64> =
         std::collections::HashMap::new();
+    let mut evolution_stmt =
+        conn.prepare("SELECT repository_id, tier, branch FROM building_evolution")?;
+    let evolution_rows = evolution_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut chosen_evolutions: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for row in evolution_rows {
+        let (repo, tier, branch) = row?;
+        chosen_evolutions.insert(format!("{repo}:{tier}"), branch);
+    }
+
     let mut placement_stmt = conn.prepare("SELECT kind, ref_id, x FROM placements")?;
     for row in placement_stmt.query_map([], |row| {
         Ok((
@@ -538,6 +607,7 @@ pub fn build_state(
         } else {
             auto.to_string()
         };
+        let kind_string = kind.clone();
         let repository_id: i64 = row.get(0)?;
         Ok(BuildingView {
             repository_id,
@@ -568,6 +638,7 @@ pub fn build_state(
             position: placements
                 .get(&("building".to_string(), repository_id.to_string()))
                 .copied(),
+            evolutions: evolution_views(repository_id, &kind_string, &chosen_evolutions),
         })
     })?;
     let mut buildings = Vec::new();

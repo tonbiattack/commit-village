@@ -6,6 +6,21 @@ export interface Account {
 
 export type BuildingKind = "home" | "workshop" | "shop" | "arcade";
 
+export interface EvolutionOption {
+  id: string;
+  name: string;
+  description: string;
+  cost: number;
+  bonusPercent: number;
+}
+
+export interface Evolution {
+  tier: number;
+  requiredLevel: number;
+  chosen: string | null;
+  options: EvolutionOption[];
+}
+
 export interface Building {
   repositoryId: number;
   owner: string;
@@ -24,6 +39,7 @@ export interface Building {
   kindManual: boolean;
   /** Custom position, 0..1 of the village length. null = auto layout. */
   position?: number | null;
+  evolutions?: Evolution[];
 }
 
 export interface Wallet {
