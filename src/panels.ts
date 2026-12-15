@@ -19,6 +19,7 @@ function minutes(seconds: number): string {
 import { KIND_OPTIONS, kindLabel } from "./kinds";
 import { LANDMARKS } from "./landmarks";
 import { sparkline } from "./history";
+import { searchRepositories } from "./repoSearch";
 import type {
   Achievement,
   AgentJob,
@@ -183,6 +184,8 @@ export class Panel {
   private tokenInputVisible = false;
   /** 再描画で消えないよう、入力途中のトークンを保持する。 */
   private tokenDraft = "";
+  /** 村に表示するリポジトリの検索語。 */
+  private villageRepoQuery = "";
 
   constructor(
     private readonly root: HTMLElement,
@@ -904,24 +907,75 @@ export class Panel {
       );
       if (!state.villageRepositories.length) {
         repoBox.append(h("p", { class: "muted" }, "表示できるリポジトリがありません"));
-      }
-      for (const repo of state.villageRepositories) {
-        repoBox.append(
-          checkbox(repo.fullName, selected.has(repo.id), (checked) => {
-            if (checked) selected.add(repo.id);
-            else selected.delete(repo.id);
-            const ids = [...selected];
-            void this.run(async () => {
-              try {
-                this.state = await api.setVillageRepositories(activeVillage.id, ids);
-                await this.hooks.refresh();
-                await this.reload();
-              } catch (error) {
-                this.hooks.toast(api.errorMessage(error), "error");
-              }
-            });
-          }),
-        );
+      } else {
+        const search = h("input", {
+          type: "search",
+          class: "text-input village-repo-search",
+          placeholder: "リポジトリ名で検索",
+        });
+        search.value = this.villageRepoQuery;
+        search.setAttribute("aria-label", "村に表示するリポジトリを検索");
+        const summary = h("p", { class: "field-hint" });
+        const list = h("div", { class: "village-repo-list" });
+        const renderList = () => {
+          const searching = this.villageRepoQuery.trim().length > 0;
+          const matches = searching
+            ? searchRepositories(state.villageRepositories, this.villageRepoQuery)
+            : state.villageRepositories.filter((repo) => selected.has(repo.id));
+          matches.sort((left, right) => left.fullName.localeCompare(right.fullName));
+          summary.textContent = searching
+            ? `検索結果 ${matches.length} 件`
+            : `表示中 ${selected.size} 件（名前で検索して追加できます）`;
+          list.replaceChildren();
+          if (matches.length === 0) {
+            list.append(
+              h(
+                "p",
+                { class: "muted" },
+                searching
+                  ? "一致するリポジトリがありません。"
+                  : "まだリポジトリを表示していません。名前で検索して追加できます。",
+              ),
+            );
+            return;
+          }
+          for (const repo of matches) {
+            const shown = selected.has(repo.id);
+            const toggle = button(
+              shown ? "表示をやめる" : "追加",
+              () => {
+                if (shown) selected.delete(repo.id);
+                else selected.add(repo.id);
+                void this.run(async () => {
+                  this.state = await api.setVillageRepositories(activeVillage.id, [...selected]);
+                  this.hooks.toast(
+                    shown
+                      ? `${repo.fullName} を村の表示から外しました`
+                      : `${repo.fullName} を村に追加しました`,
+                  );
+                  await this.hooks.refresh();
+                  await this.reload();
+                });
+              },
+              shown ? "button ghost" : "button",
+            );
+            list.append(
+              h(
+                "div",
+                { class: "village-repo-item" },
+                h("span", { class: "village-repo-name", title: repo.fullName }, repo.fullName),
+                shown ? h("span", { class: "village-active" }, "表示中") : null,
+                toggle,
+              ),
+            );
+          }
+        };
+        search.addEventListener("input", () => {
+          this.villageRepoQuery = search.value;
+          renderList();
+        });
+        renderList();
+        repoBox.append(summary, search, list);
       }
       villageCard.append(repoBox);
     }
