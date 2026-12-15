@@ -479,6 +479,7 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("onboarding_done", "false"),
     ("sound", "false"),
     ("token_effects", "true"),
+    ("chatter", "true"),
     ("events_enabled", "true"),
     ("production_enabled", "true"),
     ("reward_commit", "10"),

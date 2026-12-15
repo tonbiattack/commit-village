@@ -63,6 +63,7 @@ impl Settings {
         "local_scan_root",
         "public_show_name",
         "token_effects",
+        "chatter",
     ];
 
     /// Applies only known-safe values. Returns false when the key is not
@@ -104,7 +105,7 @@ impl Settings {
             "include_branches" | "click_through" | "always_on_top" | "animations" | "low_power"
             | "mask_private" | "demo_mode" | "onboarding_done" | "sound" | "production_enabled"
             | "notify_daily_bonus" | "notify_level_up" | "notify_quest_ready"
-            | "backup_enabled" | "public_show_name" | "token_effects" => {
+            | "backup_enabled" | "public_show_name" | "token_effects" | "chatter" => {
                 if matches!(value, "true" | "false") {
                     value.to_string()
                 } else {
@@ -147,5 +148,22 @@ mod tests {
         assert!(!Settings::apply(&conn, "active_account", "attacker").unwrap());
         let s = Settings::load(&conn).unwrap();
         assert_eq!(s.raw("active_account"), "");
+    }
+
+    #[test]
+    fn chatter_defaults_on_and_accepts_only_booleans() {
+        let conn = db::open_memory().unwrap();
+        let s = Settings::load(&conn).unwrap();
+        assert!(s.bool("chatter"));
+        assert!(crate::views::public_settings(&s).chatter);
+
+        assert!(Settings::apply(&conn, "chatter", "false").unwrap());
+        let s = Settings::load(&conn).unwrap();
+        assert!(!s.bool("chatter"));
+        assert!(!crate::views::public_settings(&s).chatter);
+
+        assert!(!Settings::apply(&conn, "chatter", "loud").unwrap());
+        let s = Settings::load(&conn).unwrap();
+        assert!(!s.bool("chatter"));
     }
 }
