@@ -143,6 +143,7 @@ export interface PublicSettings {
   onboardingDone: boolean;
   sound: boolean;
   tokenEffects: boolean;
+  chatter: boolean;
   randomEvents: boolean;
   windowHeight: number;
   balancePreset: string;

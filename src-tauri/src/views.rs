@@ -218,6 +218,9 @@ pub struct PublicSettings {
     pub sound: bool,
     /// When true, villagers sparkle as their adapters report token usage.
     pub token_effects: bool,
+    /// When true, villagers occasionally show short speech bubbles. The lines
+    /// are flavour text, not messages exchanged between the agents.
+    pub chatter: bool,
     /// When true, occasional visitors (merchant, chest, traveller, festival)
     /// appear in the village.
     pub random_events: bool,
@@ -643,6 +646,7 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         onboarding_done: settings.bool("onboarding_done"),
         sound: settings.bool("sound"),
         token_effects: settings.bool("token_effects"),
+        chatter: settings.bool("chatter"),
         random_events: settings.bool("events_enabled"),
         window_height: settings.i64("window_height"),
         balance_preset: if settings.raw("balance_preset").is_empty() {

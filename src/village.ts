@@ -10,6 +10,18 @@ import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
 import { houseMilestones, houseTier, houseWindowCount, type HouseTier } from './house';
 import {
+  bubbleDuration,
+  celebrationLine,
+  chatterDelay,
+  completionLine,
+  eventLine,
+  maxChatterBubbles,
+  pairExchange,
+  soloLine,
+  type ChatterAgent,
+  type ChatterScene,
+} from './chatter';
+import {
   ambientInterval,
   completionBurst,
   effectsAllowed,
@@ -54,6 +66,7 @@ interface AgentSprite {
   status: string;
   mood: VillagerMood;
   activity: number;
+  level: number;
   sparkTimer: number;
   ambientTimer: number;
   laptop: Container | null;
@@ -91,6 +104,16 @@ interface Actor {
   update: (age: number) => void;
   /** Keep the node alive after the animation (used for the house bounce). */
   persist?: boolean;
+}
+
+/** A speech bubble, anchored to a villager by id so a rebuild keeps it alive. */
+interface Bubble {
+  node: Container;
+  agentId: number;
+  age: number;
+  duration: number;
+  /** Horizontal correction when the bubble would leave the scene. */
+  offsetX: number;
 }
 
 type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
@@ -163,6 +186,8 @@ export class VillageRenderer {
   private decoLayer = new Container();
   private buildingLayer = new Container();
   private villagerLayer = new Container();
+  /** Speech bubbles sit above the villagers but below the effects. */
+  private bubbleLayer = new Container();
   private rareLayer = new Container();
   /** Occasional visitors (merchant, chest, traveller, festival) sit here. */
   private eventLayer = new Container();
@@ -198,6 +223,14 @@ export class VillageRenderer {
   private villagers: Villager[] = [];
   private agents: AgentSprite[] = [];
   private agentsSignature = '';
+  private bubbles: Bubble[] = [];
+  private pendingReply: { agentId: number; text: string; delay: number } | null = null;
+  private chatterEnabled = true;
+  private nextChatterAt = 3.5;
+  private recentChatter = new Set<string>();
+  private lastTalkAt = new Map<number, number>();
+  private talkUntil = new Map<number, number>();
+  private lastLevels = new Map<number, number>();
   private scrollX = 0;
   private maxScroll = 0;
   private dragging = false;
@@ -251,6 +284,7 @@ export class VillageRenderer {
       this.fogLayer,
       this.buildingLayer,
       this.villagerLayer,
+      this.bubbleLayer,
       this.rareLayer,
       this.eventLayer,
       this.fxLayer,
@@ -304,13 +338,28 @@ export class VillageRenderer {
 
   update(state: VillageState): void {
     this.setScenery(state.settings);
+    const levelled: number[] = [];
+    for (const agent of state.agents) {
+      const before = this.lastLevels.get(agent.id);
+      if (before !== undefined && agent.level > before) levelled.push(agent.id);
+    }
+    this.lastLevels = new Map(state.agents.map((agent) => [agent.id, agent.level]));
     this.state = state;
     this.animations = state.settings.animations;
     this.lowPower = state.settings.lowPower;
     this.clickThrough = state.settings.clickThrough;
+    this.chatterEnabled = state.settings.chatter !== false;
     this.app && (this.app.ticker.maxFPS = this.lowPower ? 15 : 30);
+    if (!this.chatterEnabled || !this.animations) this.clearBubbles();
     this.rebuild();
     this.emitTokenBursts(state);
+    if (this.chatterEnabled && this.animations) {
+      for (const id of levelled) {
+        const sprite = this.agents.find((entry) => entry.id === id);
+        const live = state.agents.find((entry) => entry.id === id);
+        if (sprite && live) this.showBubble(sprite, celebrationLine(live.job), 4.2);
+      }
+    }
   }
 
   /** Sparkles above an agent when its adapter reports new token usage. */
@@ -451,6 +500,227 @@ export class VillageRenderer {
       node.y -= age * 10;
       node.alpha = Math.max(0, 1 - age / 1.8);
       node.scale.set(1 + age * 0.15);
+    });
+  }
+
+  private hasBubble(agentId: number): boolean {
+    return this.bubbles.some((bubble) => bubble.agentId === agentId);
+  }
+
+  private clearBubbles(): void {
+    for (const bubble of this.bubbles) bubble.node.destroy({ children: true });
+    this.bubbles = [];
+    this.pendingReply = null;
+  }
+
+  private say(agent: AgentSprite, text: string, duration = bubbleDuration(text)): void {
+    this.showBubble(agent, text, duration);
+    this.lastTalkAt.set(agent.id, this.elapsed);
+    this.talkUntil.set(agent.id, this.elapsed + 0.7);
+  }
+
+  /** A rounded bubble with a small tail, popped in above one villager. */
+  private showBubble(agent: AgentSprite, text: string, duration = bubbleDuration(text)): void {
+    if (!this.app || !text) return;
+    const existing = this.bubbles.find((bubble) => bubble.agentId === agent.id);
+    if (existing) {
+      existing.node.destroy({ children: true });
+      this.bubbles = this.bubbles.filter((bubble) => bubble !== existing);
+    }
+    while (this.bubbles.length >= maxChatterBubbles(this.lowPower)) {
+      const oldest = this.bubbles.shift();
+      oldest?.node.destroy({ children: true });
+    }
+    const label = new Text({
+      text,
+      style: {
+        fontFamily: "Segoe UI, Yu Gothic UI, sans-serif",
+        fontSize: 10,
+        fill: 0xfff4d8,
+        align: "center",
+        lineHeight: 13,
+        wordWrap: true,
+        wordWrapWidth: 150,
+        breakWords: true,
+      },
+    });
+    label.anchor.set(0.5, 0.5);
+    const width = Math.ceil(label.width) + 14;
+    const height = Math.ceil(label.height) + 10;
+    label.y = -height / 2;
+    const background = new Graphics();
+    background
+      .roundRect(-width / 2, -height, width, height, 6)
+      .fill({ color: 0x1b1d16, alpha: 0.95 })
+      .stroke({ color: 0xf0e3bf, width: 1.1, alpha: 0.72 });
+    background.poly([-4, -1, 0, 5.5, 4, -1]).fill(0x1b1d16);
+    const node = new Container();
+    node.addChild(background, label);
+    const half = width / 2 + 6;
+    const clamped = Math.min(Math.max(agent.node.x, half), Math.max(half, this.contentWidth - half));
+    node.x = clamped;
+    node.y = agent.node.y - 20;
+    node.alpha = 0;
+    node.scale.set(0.72);
+    this.bubbleLayer.addChild(node);
+    this.bubbles.push({ node, agentId: agent.id, age: 0, duration, offsetX: clamped - agent.node.x });
+  }
+
+  private tickChatter(dt: number): void {
+    for (let index = this.bubbles.length - 1; index >= 0; index -= 1) {
+      const bubble = this.bubbles[index];
+      bubble.age += dt;
+      const agent = this.agents.find((entry) => entry.id === bubble.agentId);
+      if (agent) {
+        bubble.node.x = agent.node.x + bubble.offsetX;
+        bubble.node.y = agent.node.y - 20 - Math.min(1.6, bubble.age * 0.9);
+      }
+      const pop = Math.min(1, bubble.age / 0.18);
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      const eased = 1 + c3 * Math.pow(pop - 1, 3) + c1 * Math.pow(pop - 1, 2);
+      bubble.node.scale.set(0.72 + 0.28 * eased);
+      const fadeIn = Math.min(1, bubble.age / 0.12);
+      const fadeOut = Math.max(0, (bubble.age - (bubble.duration - 0.4)) / 0.4);
+      bubble.node.alpha = fadeIn * (1 - Math.min(1, fadeOut));
+      if (bubble.age >= bubble.duration || !agent) {
+        bubble.node.destroy({ children: true });
+        this.bubbles.splice(index, 1);
+      }
+    }
+
+    if (this.pendingReply) {
+      this.pendingReply.delay -= dt;
+      if (this.pendingReply.delay <= 0) {
+        const { agentId, text } = this.pendingReply;
+        this.pendingReply = null;
+        const agent = this.agents.find((entry) => entry.id === agentId);
+        if (agent) {
+          this.say(agent, text);
+          this.spawnTalkMark(agent);
+        }
+      }
+    }
+
+    if (!this.chatterEnabled || !this.animations || this.agents.length === 0) return;
+    if (this.pendingReply || this.elapsed < this.nextChatterAt) return;
+    if (this.bubbles.length >= maxChatterBubbles(this.lowPower)) return;
+    this.nextChatterAt = this.elapsed + chatterDelay(this.agents.length, this.lowPower);
+    this.startChatter();
+  }
+
+  private startChatter(): void {
+    const now = this.elapsed;
+    const available = this.agents.filter(
+      (agent) => !this.hasBubble(agent.id) && now - (this.lastTalkAt.get(agent.id) ?? -999) > 6,
+    );
+    if (available.length === 0) return;
+    const pair = this.pickPair(available);
+    if (pair && Math.random() < 0.55) {
+      const scene = this.chatterScene();
+      const lines = pairExchange(
+        pair.tier,
+        this.chatterAgent(pair.a),
+        this.chatterAgent(pair.b),
+        scene,
+        this.recentChatter,
+      );
+      this.say(pair.a, lines.a);
+      this.pendingReply = { agentId: pair.b.id, text: lines.b, delay: 1.15 + Math.random() * 0.55 };
+      this.lastTalkAt.set(pair.b.id, now);
+      this.spawnTalkLink(pair.a, pair.b, pair.tier);
+      return;
+    }
+    const agent = available[Math.floor(Math.random() * available.length)];
+    if (!agent) return;
+    const scene = this.chatterScene();
+    const line =
+      scene.eventKind && Math.random() < 0.3
+        ? eventLine(scene.eventKind, this.recentChatter)
+        : soloLine(this.chatterAgent(agent), scene, this.recentChatter);
+    this.say(agent, line || soloLine(this.chatterAgent(agent), scene, this.recentChatter));
+  }
+
+  /** A related pair, or two villagers standing close enough to chat. */
+  private pickPair(available: AgentSprite[]): { a: AgentSprite; b: AgentSprite; tier: string } | null {
+    const active = new Set(available.map((agent) => agent.id));
+    const byId = new Map(this.agents.map((agent) => [agent.id, agent]));
+    const candidates: { a: AgentSprite; b: AgentSprite; tier: string }[] = [];
+    const seen = new Set<string>();
+    for (const relation of this.state?.relations ?? []) {
+      if (!active.has(relation.aId) || !active.has(relation.bId)) continue;
+      const a = byId.get(relation.aId);
+      const b = byId.get(relation.bId);
+      if (!a || !b || a.resting || b.resting) continue;
+      if (Math.abs(a.node.x - b.node.x) > 260) continue;
+      const key = `${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push({ a, b, tier: relation.tier });
+    }
+    for (let i = 0; i < available.length; i += 1) {
+      for (let j = i + 1; j < available.length; j += 1) {
+        const a = available[i];
+        const b = available[j];
+        if (!a || !b || a.resting || b.resting) continue;
+        if (Math.abs(a.node.x - b.node.x) > 170) continue;
+        const key = `${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        candidates.push({ a, b, tier: "neighbor" });
+      }
+    }
+    if (candidates.length === 0) return null;
+    return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
+  }
+
+  private chatterAgent(sprite: AgentSprite): ChatterAgent {
+    const live = this.state?.agents.find((agent) => agent.id === sprite.id);
+    const stat = this.state?.agentStats.find((entry) => entry.agentId === sprite.id);
+    return {
+      name: live?.name ?? "村人",
+      job: live?.job ?? "artisan",
+      level: sprite.level,
+      mood: sprite.mood,
+      tokensToday: stat?.tokensToday ?? 0,
+    };
+  }
+
+  private chatterScene(): ChatterScene {
+    return {
+      season: this.season,
+      weather: this.weather,
+      phase: this.phase,
+      specialization: this.state?.specialization ?? "none",
+      eventKind: this.state?.randomEvents[0]?.kind ?? null,
+    };
+  }
+
+  /** Three dots travelling from the speaker to the listener. */
+  private spawnTalkLink(a: AgentSprite, b: AgentSprite, tier: string): void {
+    const color = tier === "close" ? 0xffb6c9 : tier === "friends" ? 0xa9e6c9 : 0xc9ddff;
+    for (let i = 0; i < 3; i += 1) {
+      const node = new Graphics().circle(0, 0, 1.3).fill(color);
+      const delay = i * 0.1;
+      const duration = 0.62 + delay;
+      this.addActor(node, duration, (age) => {
+        const t = Math.max(0, Math.min(1, (age - delay) / 0.62));
+        node.x = a.node.x + (b.node.x - a.node.x) * t;
+        node.y = a.node.y - 18 + (b.node.y - a.node.y) * t - Math.sin(Math.PI * t) * 7;
+        node.alpha = Math.sin(Math.PI * t) * 0.9;
+      });
+    }
+  }
+
+  private spawnTalkMark(agent: AgentSprite): void {
+    const ring = new Graphics()
+      .circle(0, 0, 6)
+      .stroke({ color: 0xfff0c8, width: 1.1, alpha: 0.85 });
+    ring.x = agent.node.x;
+    ring.y = agent.node.y - 13;
+    this.addActor(ring, 0.5, (age) => {
+      ring.scale.set(1 + (age / 0.5) * 1.6);
+      ring.alpha = 0.85 * (1 - age / 0.5);
     });
   }
 
@@ -1399,6 +1669,7 @@ export class VillageRenderer {
         status: agent.status,
         mood: villagerMood(agent.status),
         activity: agent.activity ?? 0,
+        level: agent.level,
         sparkTimer: 0.6 + Math.random() * 1.4,
         ambientTimer: 1.2 + Math.random() * 1.8,
         laptop,
@@ -1814,16 +2085,22 @@ export class VillageRenderer {
       for (const agent of this.agents) {
         const live = liveAgents.get(agent.id);
         if (live) {
-          if (fxAllowed && completionBurst(agent.status, live.status)) this.spawnAgentBurst(agent);
+          const completed = completionBurst(agent.status, live.status);
+          if (fxAllowed && completed) this.spawnAgentBurst(agent);
           agent.status = live.status;
           agent.mood = villagerMood(live.status);
           agent.activity = live.activity ?? agent.activity;
           agent.working = agent.mood === "work";
           agent.resting = agent.mood === "rest";
           if (agent.laptop) agent.laptop.visible = agent.working;
+          if (completed && this.chatterEnabled && Math.random() < 0.45) {
+            this.say(agent, completionLine(live.job));
+          }
         }
         const bob = agent.resting ? 0.25 : agent.working ? 0.8 : 0.4;
-        agent.node.y = agent.baseY + Math.sin(this.elapsed * (agent.working ? 6 : 2) + agent.phase) * bob;
+        const talking = (this.talkUntil.get(agent.id) ?? 0) > this.elapsed;
+        const hop = talking ? Math.abs(Math.sin(this.elapsed * 8 + agent.phase)) * 1.1 : 0;
+        agent.node.y = agent.baseY + Math.sin(this.elapsed * (agent.working ? 6 : 2) + agent.phase) * bob - hop;
         if (!fxAllowed) continue;
         const sparkEvery = sparkInterval(agent.mood, agent.activity);
         if (sparkEvery !== null && this.sparks.length < 120) {
@@ -1842,6 +2119,7 @@ export class VillageRenderer {
           }
         }
       }
+      this.tickChatter(deltaMs / 1000);
       for (const sprite of this.rareSprites.values()) {
         sprite.x += sprite.dir * sprite.speed * (deltaMs / 1000);
         if (sprite.x < 16) {
