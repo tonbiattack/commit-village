@@ -8,6 +8,7 @@ import { stageFor } from './stage';
 import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
+import { villagerLook, type VillagerLook } from './appearance';
 import { houseMilestones, houseTier, houseWindowCount, type HouseTier } from './house';
 import {
   bubbleDuration,
@@ -72,7 +73,12 @@ interface AgentSprite {
   sparkTimer: number;
   ambientTimer: number;
   laptop: Container | null;
+  /** Distance from the sprite origin to the bottom of its speech bubble. */
+  bubbleLift: number;
 }
+
+/** Villager name plates sit above the hats; bubbles float above the plate. */
+const AGENT_BUBBLE_LIFT = 54;
 
 interface HouseEntry {
   building: Building;
@@ -581,10 +587,10 @@ export class VillageRenderer {
       text,
       style: {
         fontFamily: "Segoe UI, Yu Gothic UI, sans-serif",
-        fontSize: 10,
+        fontSize: 11,
         fill: 0xfff4d8,
         align: "center",
-        lineHeight: 13,
+        lineHeight: 14,
         wordWrap: true,
         wordWrapWidth: 150,
         breakWords: true,
@@ -605,7 +611,7 @@ export class VillageRenderer {
     const half = width / 2 + 6;
     const clamped = Math.min(Math.max(agent.node.x, half), Math.max(half, this.contentWidth - half));
     node.x = clamped;
-    node.y = agent.node.y - 20;
+    node.y = agent.node.y - agent.bubbleLift;
     node.alpha = 0;
     node.scale.set(0.72);
     this.bubbleLayer.addChild(node);
@@ -619,7 +625,7 @@ export class VillageRenderer {
       const agent = this.agents.find((entry) => entry.id === bubble.agentId);
       if (agent) {
         bubble.node.x = agent.node.x + bubble.offsetX;
-        bubble.node.y = agent.node.y - 20 - Math.min(1.6, bubble.age * 0.9);
+        bubble.node.y = agent.node.y - agent.bubbleLift - Math.min(1.6, bubble.age * 0.9);
       }
       const pop = Math.min(1, bubble.age / 0.18);
       const c1 = 1.70158;
@@ -1616,10 +1622,16 @@ export class VillageRenderer {
     }
     const label = new Text({
       text: SPECIALIZATION_LABELS[spec] ?? "",
-      style: { fontFamily: "monospace", fontSize: 7, fill: 0xe7e0f2 },
+      style: {
+        fontFamily: "Segoe UI, Yu Gothic UI, sans-serif",
+        fontSize: 10,
+        fontWeight: "700",
+        fill: 0xe7e0f2,
+        stroke: { color: 0x14170f, width: 2.5 },
+      },
     });
     label.anchor.set(0.5);
-    label.position.set(x, baseY + 8);
+    label.position.set(x, baseY + 10);
     layer.addChild(label);
   }
 
@@ -2108,54 +2120,36 @@ export class VillageRenderer {
         ? house.x + (index % 2 === 0 ? -1 : 1) * Math.min(18, house.width * 0.28)
         : ((index + 0.5) / agents.length) * Math.max(width - 120, 160) + 60;
       const node = new Container();
-      const g = new Graphics();
       const working = agent.status === 'working';
       const resting = agent.status === 'resting';
-      const coat = [0x5b8def, 0x7ad6a6, 0xe0a24c, 0xc56bd8][index % 4];
-      g.circle(0, resting ? -7 : -10, 3.2).fill(0xe8c9a0);
-      g.roundRect(-3.2, resting ? -4 : -8, 6.4, 7.4, 1.6).fill(coat);
-      // The profession shows as one small prop; experience shows as a badge for
-      // veterans. Both are cosmetic, so they never compete with the house art.
-      if (agent.job === "scholar") {
-        g.rect(-1.6, -6.4, 3.2, 2.4).fill(0xf3ead1);
-        g.rect(-1.6, -3.7, 3.2, 0.6).fill(0xb9ad89);
-      } else if (agent.job === "explorer") {
-        g.rect(-4.6, -7.4, 2.2, 4.4).fill(0x8a6a45);
-      } else if (!resting) {
-        g.rect(2.8, -7.2, 1.2, 4.4).fill(0x9aa3ad);
-      }
-      if (agent.level >= 10) {
-        g.star(0, -15, 4, 2.2, 4).fill(0xffd166);
-      }
-      if (!resting) {
-        g.rect(-2.6, 0, 1.7, 2.6).fill(0x2d2a24);
-        g.rect(0.9, 0, 1.7, 2.6).fill(0x2d2a24);
-      }
-      node.addChild(g);
-      let laptop: Container | null = null;
-      if (working) {
-        const laptopGraphics = new Graphics();
-        laptopGraphics.rect(3.4, -6.5, 1.4, 4).fill(0x8a6a45);
-        laptopGraphics.rect(2.8, -8.6, 5.6, 2.2).fill(0x9aa3ad);
-        laptop = new Container();
-        laptop.addChild(laptopGraphics);
-        node.addChild(laptop);
-      }
+      const look = villagerLook({
+        id: agent.id,
+        name: agent.name,
+        job: agent.job,
+        level: agent.level,
+      });
+      const art = this.drawVillagerArt(look, agent.level, resting, working);
+      node.addChild(art.body);
       const label = new Text({
         text: agent.name,
         style: {
           fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
-          fontSize: 9,
+          fontSize: 13,
+          fontWeight: '700',
           fill: agentStatusColor(agent.status),
-          stroke: { color: 0x14170f, width: 3 },
+          stroke: { color: 0x14170f, width: 2.5 },
         },
       });
       label.anchor.set(0.5, 1);
-      label.y = resting ? -11 : -14;
-      node.addChild(label);
+      label.y = -27;
+      const plate = new Graphics();
+      plate
+        .roundRect(-label.width / 2 - 6, label.y - label.height - 3, label.width + 12, label.height + 5, 5)
+        .fill({ color: 0x14170f, alpha: 0.62 });
+      node.addChild(plate, label);
       node.eventMode = 'static';
       node.cursor = 'pointer';
-      node.hitArea = new Rectangle(-13, -24, 26, 32);
+      node.hitArea = new Rectangle(-18, -48, 36, 54);
       node.on('pointertap', () => {
         if (this.suppressClick) return;
         this.greetAgent(agent.id);
@@ -2177,9 +2171,133 @@ export class VillageRenderer {
         level: agent.level,
         sparkTimer: 0.6 + Math.random() * 1.4,
         ambientTimer: 1.2 + Math.random() * 1.8,
-        laptop,
+        laptop: art.laptop,
+        bubbleLift: AGENT_BUBBLE_LIFT,
       });
     });
+  }
+
+  /**
+   * Cosmetic villager art: a larger body with a stable, name-derived look
+   * (skin, hair, coat, build) plus a profession hat, prop and badge.
+   */
+  private drawVillagerArt(
+    look: VillagerLook,
+    level: number,
+    resting: boolean,
+    working: boolean,
+  ): { body: Container; laptop: Container | null } {
+    const g = new Graphics();
+    const drop = resting ? 3 : 0;
+    const headY = -16.8 + drop;
+    const torsoTop = -12.6 + drop;
+    g.ellipse(0, 2.6, 7.6, 2.4).fill({ color: 0x000000, alpha: 0.24 });
+    // Feathered hair sits behind the shoulders.
+    if (look.hairStyle === 'long') {
+      g.roundRect(-5.1, headY - 4.4, 10.2, 11.4, 3.6).fill(look.hair);
+    } else if (look.hairStyle === 'ponytail') {
+      g.circle(5.6, headY - 0.4, 2.7).fill(look.hair);
+    } else if (look.hairStyle === 'bun') {
+      g.circle(0, headY - 5.8, 2.6).fill(look.hair);
+    }
+    if (resting) {
+      g.roundRect(-4.2, 0.6, 3.6, 2.0, 1).fill(look.legs);
+      g.roundRect(0.6, 0.6, 3.6, 2.0, 1).fill(look.legs);
+    } else {
+      g.roundRect(-3.5, -3.4, 2.8, 5.6, 1).fill(look.legs);
+      g.roundRect(0.7, -3.4, 2.8, 5.6, 1).fill(look.legs);
+      g.roundRect(-3.8, 1.2, 3.4, 2.0, 0.9).fill(0x26221c);
+      g.roundRect(0.4, 1.2, 3.4, 2.0, 0.9).fill(0x26221c);
+    }
+    // Arms first so the coat overlaps the shoulders.
+    g.roundRect(-6.5, torsoTop + 0.8, 2.3, 6.3, 1.1).fill(look.coat);
+    g.roundRect(4.2, torsoTop + 0.8, 2.3, 6.3, 1.1).fill(look.coat);
+    g.roundRect(-4.8, torsoTop, 9.6, 9.9, 2.5).fill(look.coat);
+    g.rect(-4.8, torsoTop + 6.9, 9.6, 1.2).fill(look.accent, 0.85);
+    g.circle(0, torsoTop + 3.0, 0.7).fill(look.accent);
+    g.circle(0, torsoTop + 5.2, 0.7).fill(look.accent);
+    g.circle(-5.4, torsoTop + 7.5, 1.4).fill(look.skin);
+    g.circle(5.4, torsoTop + 7.5, 1.4).fill(look.skin);
+    if (look.accessory === 'apron') {
+      g.roundRect(-3.2, torsoTop + 1.7, 6.4, 7.0, 1.3).fill(look.accent, 0.92);
+      g.moveTo(-2.5, torsoTop + 1.7).lineTo(-1.6, torsoTop + 0.1).stroke({ width: 0.9, color: look.accent });
+      g.moveTo(2.5, torsoTop + 1.7).lineTo(1.6, torsoTop + 0.1).stroke({ width: 0.9, color: look.accent });
+    } else if (look.accessory === 'satchel') {
+      g.moveTo(-4.0, torsoTop + 0.9).lineTo(4.4, torsoTop + 6.7).stroke({ width: 1.5, color: 0x7a5a34 });
+      g.roundRect(3.0, torsoTop + 6.0, 3.9, 4.2, 1.2).fill(0x7a5a34);
+      g.rect(3.5, torsoTop + 7.3, 3.0, 0.8).fill(0xc9a06a);
+    }
+    if (look.hat === 'bandana' || look.hat === 'cap') {
+      g.rect(4.7, torsoTop + 6.2, 1.2, 4.4).fill(0x8a6a45);
+      g.roundRect(3.7, torsoTop + 5.6, 3.2, 1.8, 0.5).fill(0x9aa3ad);
+    }
+    if (level >= 5) {
+      g.circle(0, torsoTop + 4.2, 1.35).fill(0xe6b84a).stroke({ width: 0.6, color: 0x7a4f18 });
+      if (level >= 10) {
+        g.star(5.1, torsoTop - 0.1, 2.4, 1.1, 4).fill(0xffd166);
+      }
+    }
+    // Head, ears and face.
+    g.circle(0, headY, 4.5).fill(look.skin);
+    g.circle(-4.2, headY + 0.3, 1.0).fill(look.skin);
+    g.circle(4.2, headY + 0.3, 1.0).fill(look.skin);
+    if (look.hairStyle !== 'bald') {
+      g.moveTo(-4.6, headY);
+      g.arc(0, headY, 4.6, Math.PI, 0);
+      g.closePath();
+      g.fill(look.hair);
+      if (look.hairStyle === 'spiky') {
+        g.poly([-3.2, headY - 3.4, -2.0, headY - 7.0, -0.8, headY - 4.0]).fill(look.hair);
+        g.poly([-0.4, headY - 4.4, 1.0, headY - 7.6, 2.2, headY - 4.2]).fill(look.hair);
+        g.poly([2.6, headY - 3.4, 3.8, headY - 6.2, 4.7, headY - 2.8]).fill(look.hair);
+      } else if (look.hairStyle === 'long' || look.hairStyle === 'ponytail') {
+        g.roundRect(-5.0, headY - 0.6, 1.7, 4.4, 0.8).fill(look.hair);
+        g.roundRect(3.3, headY - 0.6, 1.7, 4.4, 0.8).fill(look.hair);
+      } else if (look.hairStyle === 'short') {
+        g.rect(-4.0, headY - 1.8, 8.0, 1.2).fill(look.hair);
+      }
+    }
+    g.circle(-1.7, headY + 0.3, 0.55).fill(0x2b241c);
+    g.circle(1.7, headY + 0.3, 0.55).fill(0x2b241c);
+    if (look.accessory === 'glasses') {
+      g.circle(-1.7, headY + 0.3, 1.55).stroke({ width: 0.8, color: 0x23252b });
+      g.circle(1.7, headY + 0.3, 1.55).stroke({ width: 0.8, color: 0x23252b });
+      g.moveTo(-0.2, headY + 0.3).lineTo(0.2, headY + 0.3).stroke({ width: 0.8, color: 0x23252b });
+    }
+    if (look.accessory === 'scarf') {
+      g.roundRect(-4.3, headY + 4.1, 8.6, 2.2, 1.0).fill(look.accent);
+      g.roundRect(1.8, headY + 5.6, 2.2, 3.4, 0.9).fill(look.accent);
+    }
+    if (look.hat === 'bandana') {
+      g.roundRect(-4.7, headY - 3.7, 9.4, 2.7, 1.2).fill(look.accent);
+      g.circle(-4.7, headY - 2.6, 1.0).fill(look.accent);
+      g.circle(4.7, headY - 2.6, 1.0).fill(look.accent);
+    } else if (look.hat === 'cap') {
+      g.roundRect(-4.5, headY - 5.0, 9.0, 3.8, 1.8).fill(look.accent);
+      g.roundRect(2.4, headY - 2.4, 3.8, 1.4, 0.7).fill(look.accent);
+    } else if (look.hat === 'scholar') {
+      g.rect(-3.5, headY - 4.8, 7.0, 2.6).fill(0x2f2f3b);
+      g.poly([-6.4, headY - 4.8, 0, headY - 6.8, 6.4, headY - 4.8, 0, headY - 3.2]).fill(0x24242e);
+      g.moveTo(4.8, headY - 4.8).lineTo(5.4, headY - 1.2).stroke({ width: 0.8, color: 0xe0b34c });
+      g.circle(5.4, headY - 1.0, 0.9).fill(0xe0b34c);
+    } else if (look.hat === 'explorer') {
+      g.ellipse(0, headY - 3.4, 6.8, 1.9).fill(0x7a5a34);
+      g.roundRect(-3.9, headY - 6.6, 7.8, 3.6, 1.6).fill(0x8a6a45);
+      g.rect(-3.9, headY - 4.6, 7.8, 1.0).fill(look.accent);
+    }
+    const body = new Container();
+    body.addChild(g);
+    body.scale.y = look.height;
+    let laptop: Container | null = null;
+    if (working) {
+      const laptopGraphics = new Graphics();
+      laptopGraphics.rect(3.6, -7.0, 1.4, 4.2).fill(0x8a6a45);
+      laptopGraphics.rect(3.0, -9.2, 5.8, 2.4).fill(0x9aa3ad);
+      laptop = new Container();
+      laptop.addChild(laptopGraphics);
+      body.addChild(laptop);
+    }
+    return { body, laptop };
   }
 
   private drawHouse(building: Building, width: number, _baseY: number): Container {
@@ -2329,7 +2447,7 @@ export class VillageRenderer {
     for (let i = 0; i < pips; i += 1) {
       g.rect(left + 3 + i * 4, -3, 2.4, 2.4).fill(0xf0d27a, 0.9);
     }
-    g.roundRect(-15, 19, 30, 12, 5).fill(0x14170f, 0.62);
+    g.roundRect(-17, 25, 34, 14, 6).fill(0x14170f, 0.62);
 
     node.addChild(g);
 
@@ -2337,27 +2455,33 @@ export class VillageRenderer {
       text: truncate(building.name, 14),
       style: {
         fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
-        fontSize: 11,
+        fontSize: 12,
+        fontWeight: '700',
         fill: 0xf2ecdc,
-        stroke: { color: 0x14170f, width: 3 },
+        stroke: { color: 0x14170f, width: 2.5 },
       },
     });
     label.anchor.set(0.5, 0);
     label.y = 6;
-    node.addChild(label);
+    const namePlate = new Graphics();
+    namePlate
+      .roundRect(-label.width / 2 - 6, label.y - 2, label.width + 12, label.height + 4, 5)
+      .fill({ color: 0x14170f, alpha: 0.55 });
+    node.addChild(namePlate, label);
 
     const tierColor: Record<HouseTier, number> = { 1: 0xd8cbb2, 2: 0xe0b34c, 3: 0x9fd8ff, 4: 0xffd66b };
     const levelText = new Text({
       text: `Lv.${building.level}`,
       style: {
         fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
-        fontSize: 9,
+        fontSize: 10,
+        fontWeight: '700',
         fill: tierColor[tier],
-        stroke: { color: 0x14170f, width: 3 },
+        stroke: { color: 0x14170f, width: 2.5 },
       },
     });
     levelText.anchor.set(0.5, 0);
-    levelText.y = 21;
+    levelText.y = 27;
     node.addChild(levelText);
     return node;
   }
@@ -2365,19 +2489,26 @@ export class VillageRenderer {
   private spawnVillagers(building: Building, cx: number, baseY: number, node: Container): void {
     if (building.level <= 0) return;
     const count = Math.min(building.level, 3);
+    const crowdJobs = ['artisan', 'scholar', 'explorer'] as const;
+    const crowdNames = ['Aki', 'Bram', 'Cleo', 'Dora', 'Emil', 'Faye', 'Goro', 'Hana', 'Ivo', 'Juno', 'Kai', 'Lena'];
     for (let i = 0; i < count; i += 1) {
-      const g = new Graphics();
-      const coat = [0xc2564b, 0x4f7d96, 0x8a6cae, 0x5f8a52, 0xd0a24c][(i + building.repositoryId) % 5];
-      g.circle(0, -9, 3).fill(0xe8c9a0);
-      g.roundRect(-3, -7, 6, 7, 1.5).fill(coat);
-      g.rect(-2.4, 0, 1.6, 2.4).fill(0x2d2a24);
-      g.rect(0.8, 0, 1.6, 2.4).fill(0x2d2a24);
-      const homeX = cx + (i - (count - 1) / 2) * 13;
-      g.x = homeX;
-      g.y = baseY - 4;
-      this.villagerLayer.addChild(g);
+      const seed = building.repositoryId + i * 97;
+      const look = villagerLook({
+        id: seed,
+        name: `${building.name}-${crowdNames[Math.abs(seed) % crowdNames.length]}`,
+        job: crowdJobs[Math.abs(seed) % crowdJobs.length],
+        level: 1,
+      });
+      const art = this.drawVillagerArt(look, 1, false, false);
+      art.body.scale.set(0.8 * look.height, 0.8 * look.height);
+      const node = new Container();
+      node.addChild(art.body);
+      const homeX = cx + (i - (count - 1) / 2) * 14;
+      node.x = homeX;
+      node.y = baseY - 4;
+      this.villagerLayer.addChild(node);
       this.villagers.push({
-        node: g,
+        node,
         homeX,
         baseY: baseY - 4,
         phase: Math.random() * Math.PI * 2,
@@ -2425,25 +2556,30 @@ export class VillageRenderer {
       text: villager.name,
       style: {
         fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
-        fontSize: 8,
+        fontSize: 10,
+        fontWeight: '700',
         fill: 0xf3ead8,
-        stroke: { color: 0x14170f, width: 3 },
+        stroke: { color: 0x14170f, width: 2.5 },
       },
     });
     label.anchor.set(0.5, 0);
     label.y = 3;
-    node.addChild(label);
+    const plate = new Graphics();
+    plate
+      .roundRect(-label.width / 2 - 5, 1, label.width + 10, label.height + 4, 4)
+      .fill({ color: 0x14170f, alpha: 0.6 });
+    node.addChild(plate, label);
     const x = 24 + Math.random() * Math.max(40, this.sceneWidth - 48);
     node.x = x;
-    node.y = this.sceneHeight - 18;
+    node.y = this.sceneHeight - 20;
     node.eventMode = 'static';
     node.cursor = 'pointer';
-    node.hitArea = new Rectangle(-12, -24, 24, 32);
+    node.hitArea = new Rectangle(-14, -26, 28, 44);
     node.on('pointertap', () => this.callbacks.onRare(villager));
     this.rareLayer.addChild(node);
     return {
       node,
-      baseY: this.sceneHeight - 18,
+      baseY: this.sceneHeight - 20,
       x,
       dir: Math.random() > 0.5 ? 1 : -1,
       speed: 9 + Math.random() * 8,
