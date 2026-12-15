@@ -8,6 +8,7 @@ import {
   eventLine,
   maxChatterBubbles,
   pairExchange,
+  greetingLine,
   soloLine,
   type ChatterAgent,
   type ChatterScene,
@@ -35,6 +36,19 @@ function sequence(values: number[]): () => number {
 }
 
 describe("chatter", () => {
+  it("greets with a job- and time-aware line", () => {
+    expect(greetingLine("scholar", "night", sequence([0.4, 0]))).toBe("ちょうどいい本を見つけたんだ");
+    expect(greetingLine("artisan", "night", sequence([0.4, 0.5]))).toBe("この村の看板はまかせて");
+    expect(greetingLine("unknown", "night", sequence([0.6, 0]))).toBe("夜風が気持ちいいね");
+    for (const job of ["artisan", "scholar", "explorer", "unknown"]) {
+      for (const phase of ["dawn", "day", "dusk", "night"]) {
+        const line = greetingLine(job, phase, () => 0.2);
+        expect(line.length).toBeGreaterThan(0);
+        expect(line.length).toBeLessThan(30);
+      }
+    }
+  });
+
   it("always produces a short line for every mood", () => {
     for (const mood of ["work", "wait", "rest", "unknown"]) {
       const line = soloLine({ ...agent, mood }, scene, new Set(), sequence([0.1]));
