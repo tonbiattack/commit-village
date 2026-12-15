@@ -1204,6 +1204,18 @@ fn json_scalar(value: &Value) -> AppResult<String> {
     }
 }
 
+/// Toggles that also need a window side effect accept a JSON boolean or its
+/// string form. Older panels sent "true"/"false"; keeping both avoids a hard
+/// error when a checkbox is flipped.
+fn json_bool(value: &Value, message: &str) -> AppResult<bool> {
+    match value {
+        Value::Bool(flag) => Ok(*flag),
+        Value::String(text) if text == "true" => Ok(true),
+        Value::String(text) if text == "false" => Ok(false),
+        _ => Err(AppError::msg(message)),
+    }
+}
+
 #[tauri::command(async)]
 pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
@@ -1214,15 +1226,11 @@ pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> 
     for (key, value) in object {
         match key.as_str() {
             "demo_mode" => {
-                let enabled = value
-                    .as_bool()
-                    .ok_or_else(|| AppError::msg("デモ設定の形式が不正です"))?;
+                let enabled = json_bool(value, "デモ設定の形式が不正です")?;
                 set_demo_mode_value(&app, enabled)?;
             }
             "click_through" => {
-                let enabled = value
-                    .as_bool()
-                    .ok_or_else(|| AppError::msg("クリック設定の形式が不正です"))?;
+                let enabled = json_bool(value, "クリック設定の形式が不正です")?;
                 set_click_through_value(&app, enabled)?;
             }
             _ => {
@@ -2440,5 +2448,17 @@ mod freeze_tests {
             "the shared database lock must stay free while GitHub requests are in flight"
         );
         result.expect("sync should succeed");
+    }
+
+    #[test]
+    fn toggle_values_accept_booleans_and_strings() {
+        assert!(json_bool(&Value::Bool(true), "bad").unwrap());
+        assert!(!json_bool(&Value::Bool(false), "bad").unwrap());
+        assert!(json_bool(&Value::String("true".into()), "bad").unwrap());
+        assert!(!json_bool(&Value::String("false".into()), "bad").unwrap());
+        assert_eq!(
+            json_bool(&Value::String("yes".into()), "bad").unwrap_err().to_string(),
+            "bad"
+        );
     }
 }
