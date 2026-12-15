@@ -51,6 +51,7 @@ const RARITY_COLORS: Record<RareVillager['rarity'], number> = {
 
 interface RareSprite {
   node: Container;
+  art: Container;
   baseY: number;
   x: number;
   dir: number;
@@ -2551,7 +2552,9 @@ export class VillageRenderer {
     } else if (villager.rarity === 'rare') {
       g.circle(0, -19, 1.4).fill(0xfff6d0);
     }
-    node.addChild(g);
+    const art = new Container();
+    art.addChild(g);
+    node.addChild(art);
     const label = new Text({
       text: villager.name,
       style: {
@@ -2579,6 +2582,7 @@ export class VillageRenderer {
     this.rareLayer.addChild(node);
     return {
       node,
+      art,
       baseY: this.sceneHeight - 20,
       x,
       dir: Math.random() > 0.5 ? 1 : -1,
@@ -2773,7 +2777,7 @@ export class VillageRenderer {
         }
         sprite.node.x = sprite.x;
         sprite.node.y = sprite.baseY + Math.sin(this.elapsed * 2 + sprite.phase) * 1.2;
-        sprite.node.scale.x = sprite.dir;
+        sprite.art.scale.x = sprite.dir;
       }
       for (const villager of this.villagers) {
         const x = villager.homeX + Math.sin(this.elapsed * villager.speed + villager.phase) * villager.range;
