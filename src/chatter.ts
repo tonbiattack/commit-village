@@ -300,3 +300,34 @@ export function bubbleDuration(text: string): number {
   const characters = Array.from(text).length;
   return 2.8 + Math.min(2, characters * 0.09);
 }
+
+const GREETINGS = [
+  "やあ",
+  "こんにちは",
+  "調子はどう？",
+  "今日もいい日だね",
+  "おつかれさま",
+  "ちょっと一息つこうか",
+];
+
+const GREETINGS_BY_JOB: Record<string, string[]> = {
+  artisan: ["手を止めて一息つこう", "この村の看板はまかせて"],
+  scholar: ["ちょうどいい本を見つけたんだ", "少し話していかないか"],
+  explorer: ["この先にいい眺めがあったよ", "足休めにちょうどいいね"],
+};
+
+const GREETINGS_BY_PHASE: Record<string, string[]> = {
+  night: ["夜風が気持ちいいね", "夜更かしはほどほどに"],
+  dawn: ["おはよう、朝の空気がいいね"],
+  day: ["いい天気だね", "日なたはあたたかいね"],
+  dusk: ["夕焼けがきれいだね", "そろそろ灯りをともそうか"],
+};
+
+/** A friendly line when the user clicks a villager. */
+export function greetingLine(job: string, phase: string, rng: Random = Math.random): string {
+  const pools: string[][] = [GREETINGS];
+  if (GREETINGS_BY_JOB[job]) pools.push(GREETINGS_BY_JOB[job]);
+  if (GREETINGS_BY_PHASE[phase]) pools.push(GREETINGS_BY_PHASE[phase]);
+  const pool = pools[Math.floor(rng() * pools.length)] ?? GREETINGS;
+  return pool[Math.floor(rng() * pool.length)] ?? GREETINGS[0];
+}

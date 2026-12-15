@@ -15,12 +15,14 @@ import {
   chatterDelay,
   completionLine,
   eventLine,
+  greetingLine,
   maxChatterBubbles,
   pairExchange,
   soloLine,
   type ChatterAgent,
   type ChatterScene,
 } from './chatter';
+import { ambientRules, petLine, petPause, type AmbientKind, type AmbientRule } from './life';
 import {
   ambientInterval,
   completionBurst,
@@ -114,6 +116,38 @@ interface Bubble {
   duration: number;
   /** Horizontal correction when the bubble would leave the scene. */
   offsetX: number;
+}
+
+interface AmbientCreature {
+  kind: AmbientKind;
+  node: Container;
+  age: number;
+  life: number;
+  originX: number;
+  originY: number;
+  phase: number;
+  dir: number;
+  speed: number;
+  drift: number;
+}
+
+interface PetBubble {
+  node: Container;
+  age: number;
+  duration: number;
+  offsetX: number;
+}
+
+interface VillagePet {
+  node: Container;
+  art: Container;
+  tail: Graphics;
+  x: number;
+  targetX: number;
+  dir: number;
+  walking: boolean;
+  pause: number;
+  hop: number;
 }
 
 type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
@@ -256,6 +290,13 @@ export class VillageRenderer {
   private seasonalSprite: Container | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private visibilityHandler = () => this.applyTickerState();
+  private lifeLayer = new Container();
+  private ambient: AmbientCreature[] = [];
+  private ambientTimers: { kind: AmbientKind; timer: number }[] = [];
+  private ambientKey = '';
+  private pet: VillagePet | null = null;
+  private petBubble: PetBubble | null = null;
+  private greetingAt = new Map<number, number>();
 
   constructor(
     private readonly container: HTMLElement,
@@ -277,7 +318,7 @@ export class VillageRenderer {
       preference: 'webgl',
     });
     this.app = app;
-    app.stage.addChild(this.sky, this.stageRoot);
+    app.stage.addChild(this.sky, this.stageRoot, this.lifeLayer);
     this.stageRoot.addChild(
       this.groundLayer,
       this.decoLayer,
@@ -297,6 +338,7 @@ export class VillageRenderer {
     app.ticker.maxFPS = 30;
 
     this.attachInput();
+    this.createPet();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
     document.addEventListener('visibilitychange', this.visibilityHandler);
@@ -350,7 +392,11 @@ export class VillageRenderer {
     this.clickThrough = state.settings.clickThrough;
     this.chatterEnabled = state.settings.chatter !== false;
     this.app && (this.app.ticker.maxFPS = this.lowPower ? 15 : 30);
-    if (!this.chatterEnabled || !this.animations) this.clearBubbles();
+    if (!this.chatterEnabled || !this.animations) {
+      this.clearBubbles();
+      this.clearPetBubble();
+    }
+    if (!this.animations || this.lowPower) this.clearAmbient();
     this.rebuild();
     this.emitTokenBursts(state);
     if (this.chatterEnabled && this.animations) {
@@ -750,8 +796,459 @@ export class VillageRenderer {
   }
 
   private addActor(node: Container, duration: number, update: Actor['update']): void {
-    this.fxLayer.addChild(node);
+    this.playOn(this.fxLayer, node, duration, update);
+  }
+
+  /** Runs one short animation on an arbitrary layer (hearts above the cat, for instance). */
+  private playOn(layer: Container, node: Container, duration: number, update: Actor['update']): void {
+    layer.addChild(node);
     this.actors.push({ node, age: 0, duration, update });
+  }
+
+  /** A friendly line and hearts when the user clicks a villager. */
+  private greetAgent(agentId: number): void {
+    if (!this.animations) return;
+    const sprite = this.agents.find((agent) => agent.id === agentId);
+    const live = this.state?.agents.find((agent) => agent.id === agentId);
+    if (!sprite || !live) return;
+    const last = this.greetingAt.get(agentId) ?? -999;
+    if (this.elapsed - last < 0.6) return;
+    this.greetingAt.set(agentId, this.elapsed);
+    this.spawnHearts(sprite.node.x, sprite.node.y - 20, this.fxLayer);
+    if (this.chatterEnabled) this.say(sprite, greetingLine(live.job, this.phase));
+  }
+
+  /** Three small hearts drifting up from a character. */
+  private spawnHearts(x: number, y: number, layer: Container): void {
+    if (!this.animations) return;
+    for (let index = 0; index < 3; index += 1) {
+      const heart = new Graphics()
+        .circle(-2.2, -1.4, 2.4)
+        .fill(0xffb6c9)
+        .circle(2.2, -1.4, 2.4)
+        .fill(0xffb6c9)
+        .poly([-4.4, 0, 4.4, 0, 0, 5.6])
+        .fill(0xffb6c9);
+      const ox = x + (Math.random() - 0.5) * 14;
+      const oy = y + (Math.random() - 0.5) * 4;
+      const phase = Math.random() * Math.PI * 2;
+      const rise = 16 + Math.random() * 10;
+      heart.x = ox;
+      heart.y = oy;
+      heart.alpha = 0;
+      heart.scale.set(0.85);
+      this.playOn(layer, heart, 1.05 + index * 0.08, (age) => {
+        const progress = Math.min(1, age / 1.05);
+        heart.x = ox + Math.sin(age * 3 + phase) * 4;
+        heart.y = oy - progress * rise;
+        heart.alpha = Math.min(1, age / 0.12) * (1 - progress * progress);
+        heart.scale.set(0.85 + Math.min(0.3, progress * 0.5));
+      });
+    }
+  }
+
+  /** The village cat: a small companion that wanders, naps at night and likes clicks. */
+  private createPet(): void {
+    if (this.pet) return;
+    const node = new Container();
+    const shadow = new Graphics()
+      .ellipse(0, 2, 13, 3.2)
+      .fill({ color: 0x000000, alpha: 0.2 });
+    const art = new Container();
+    const body = new Graphics();
+    body.roundRect(-10, -13, 19, 10, 5).fill(0xd9924f);
+    body.roundRect(-5, -7, 11, 4, 2).fill(0xf3ddb8);
+    body.circle(9, -16, 5.4).fill(0xd9924f);
+    body.poly([4.5, -20, 6.5, -25, 9, -20]).fill(0xd9924f);
+    body.poly([10, -20, 12.5, -25, 13.5, -19]).fill(0xd9924f);
+    body.poly([5.8, -20.5, 6.8, -23, 7.8, -20.5]).fill(0xf0b6a2);
+    body.poly([10.8, -20.5, 11.8, -23, 12.6, -19.8]).fill(0xf0b6a2);
+    body.circle(7.4, -16.4, 0.9).fill(0x2b2118);
+    body.circle(11, -16.4, 0.9).fill(0x2b2118);
+    body.poly([8.6, -14.4, 10, -14.4, 9.3, -13.5]).fill(0xf09a8a);
+    body.roundRect(-8, -6, 3.2, 6, 1.5).fill(0xc47f43);
+    body.roundRect(4, -6, 3.2, 6, 1.5).fill(0xc47f43);
+    const tail = new Graphics();
+    tail.moveTo(0, 0).quadraticCurveTo(-8, -6, -2, -12).stroke({ width: 2.6, color: 0xd9924f });
+    tail.x = -9;
+    tail.y = -10;
+    art.addChild(body, tail);
+    node.addChild(shadow, art);
+    node.eventMode = 'static';
+    node.cursor = 'pointer';
+    node.hitArea = new Rectangle(-16, -28, 36, 36);
+    node.on('pointertap', () => {
+      if (this.suppressClick) return;
+      this.greetPet();
+    });
+    this.lifeLayer.addChild(node);
+    this.pet = {
+      node,
+      art,
+      tail,
+      x: 0,
+      targetX: 0,
+      dir: 1,
+      walking: false,
+      pause: 1.4 + Math.random() * 2,
+      hop: 0,
+    };
+    this.placePet();
+  }
+
+  private petGroundY(): number {
+    return Math.round(this.sceneHeight * 0.62) + 44;
+  }
+
+  private placePet(): void {
+    const pet = this.pet;
+    if (!pet || this.sceneWidth <= 0 || this.sceneHeight <= 0) return;
+    const margin = 24;
+    const maxX = Math.max(margin, this.sceneWidth - margin);
+    if (pet.x <= 0) pet.x = Math.min(maxX, this.sceneWidth * 0.72);
+    pet.x = Math.min(Math.max(pet.x, margin), maxX);
+    if (pet.targetX <= 0) pet.targetX = pet.x;
+    pet.targetX = Math.min(Math.max(pet.targetX, margin), maxX);
+    pet.node.x = pet.x;
+    pet.node.y = this.petGroundY();
+  }
+
+  private greetPet(): void {
+    const pet = this.pet;
+    if (!pet || !this.animations) return;
+    pet.hop = 0.55;
+    pet.walking = false;
+    pet.pause = Math.max(pet.pause, 1.8);
+    this.spawnHearts(pet.node.x, pet.node.y - 24, this.lifeLayer);
+    if (this.chatterEnabled) this.showPetBubble(petLine());
+  }
+
+  private showPetBubble(text: string): void {
+    const pet = this.pet;
+    if (!pet || !text) return;
+    this.clearPetBubble();
+    const label = new Text({
+      text,
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 10,
+        fill: 0xfff4d8,
+        align: 'center',
+        lineHeight: 13,
+        wordWrap: true,
+        wordWrapWidth: 150,
+        breakWords: true,
+      },
+    });
+    label.anchor.set(0.5, 0.5);
+    const width = Math.ceil(label.width) + 14;
+    const height = Math.ceil(label.height) + 10;
+    label.y = -height / 2;
+    const background = new Graphics()
+      .roundRect(-width / 2, -height, width, height, 6)
+      .fill({ color: 0x1b1d16, alpha: 0.95 })
+      .stroke({ color: 0xf0e3bf, width: 1.1, alpha: 0.72 });
+    background.poly([-4, -1, 0, 5.5, 4, -1]).fill(0x1b1d16);
+    const node = new Container();
+    node.addChild(background, label);
+    const half = width / 2 + 6;
+    const x = Math.min(Math.max(pet.node.x, half), Math.max(half, this.sceneWidth - half));
+    node.x = x;
+    node.y = pet.node.y - 30;
+    node.alpha = 0;
+    node.scale.set(0.72);
+    this.lifeLayer.addChild(node);
+    this.petBubble = { node, age: 0, duration: bubbleDuration(text), offsetX: x - pet.node.x };
+  }
+
+  private clearPetBubble(): void {
+    this.petBubble?.node.destroy({ children: true });
+    this.petBubble = null;
+  }
+
+  private tickPetBubble(dt: number): void {
+    const bubble = this.petBubble;
+    if (!bubble) return;
+    bubble.age += dt;
+    const pet = this.pet;
+    if (pet) {
+      bubble.node.x = pet.node.x + bubble.offsetX;
+      bubble.node.y = pet.node.y - 30 - Math.min(1.6, bubble.age * 0.9);
+    }
+    const pop = Math.min(1, bubble.age / 0.18);
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    const eased = 1 + c3 * Math.pow(pop - 1, 3) + c1 * Math.pow(pop - 1, 2);
+    bubble.node.scale.set(0.72 + 0.28 * eased);
+    const fadeIn = Math.min(1, bubble.age / 0.12);
+    const fadeOut = Math.max(0, (bubble.age - (bubble.duration - 0.4)) / 0.4);
+    bubble.node.alpha = fadeIn * (1 - Math.min(1, fadeOut));
+    if (bubble.age >= bubble.duration) this.clearPetBubble();
+  }
+
+  private tickPet(dt: number): void {
+    const pet = this.pet;
+    if (!pet) return;
+    if (!this.lowPower) {
+      if (pet.walking) {
+        const delta = pet.targetX - pet.x;
+        const step = 15 * dt;
+        if (Math.abs(delta) <= step) {
+          pet.x = pet.targetX;
+          pet.walking = false;
+          pet.pause = petPause(this.phase === 'night', false);
+        } else {
+          pet.x += Math.sign(delta) * step;
+          pet.dir = Math.sign(delta) >= 0 ? 1 : -1;
+        }
+      } else {
+        pet.pause -= dt;
+        if (pet.pause <= 0) {
+          const margin = 24;
+          const maxX = Math.max(margin, this.sceneWidth - margin);
+          let target = margin + Math.random() * Math.max(1, maxX - margin);
+          if (Math.abs(target - pet.x) < 24) {
+            target = pet.x + (Math.random() > 0.5 ? 60 : -60);
+          }
+          pet.targetX = Math.min(Math.max(target, margin), maxX);
+          pet.walking = true;
+        }
+      }
+    }
+    const maxX = Math.max(24, this.sceneWidth - 24);
+    pet.x = Math.min(Math.max(pet.x, 24), maxX);
+    pet.node.x = pet.x;
+    const sleeping = this.phase === 'night' && !pet.walking;
+    const bob = pet.walking ? Math.abs(Math.sin(this.elapsed * 8)) * 1.4 : 0;
+    if (pet.hop > 0) pet.hop = Math.max(0, pet.hop - dt);
+    const hop = pet.hop > 0 ? Math.sin((pet.hop / 0.55) * Math.PI) * 8 : 0;
+    pet.node.y = this.petGroundY() - hop - bob;
+    pet.art.scale.x = pet.dir;
+    pet.art.scale.y = sleeping ? 0.89 : 1;
+    pet.tail.rotation = pet.walking
+      ? Math.sin(this.elapsed * 9) * 0.25
+      : Math.sin(this.elapsed * 2.2) * 0.45;
+  }
+
+  private tickLife(dt: number): void {
+    if (!this.animations) return;
+    this.tickPetBubble(dt);
+    this.tickPet(dt);
+    if (this.lowPower) return;
+    const rules = ambientRules(this.phase, this.season, this.weather);
+    const key = `${this.phase}|${this.season}|${this.weather}`;
+    if (key !== this.ambientKey) {
+      this.ambientKey = key;
+      this.clearAmbient();
+      this.ambientTimers = rules.map((rule) => ({
+        kind: rule.kind,
+        timer: rule.every * (0.35 + Math.random() * 0.6),
+      }));
+    }
+    if (rules.length === 0) return;
+    for (const timer of this.ambientTimers) {
+      timer.timer -= dt;
+      if (timer.timer > 0) continue;
+      const rule = rules.find((entry) => entry.kind === timer.kind);
+      if (!rule) {
+        timer.timer = 4;
+        continue;
+      }
+      const alive = this.ambient.filter((creature) => creature.kind === rule.kind).length;
+      if (alive < rule.max && this.ambient.length < 18) this.spawnAmbient(rule);
+      timer.timer = rule.every * (0.7 + Math.random() * 0.6);
+    }
+    this.tickAmbient(dt);
+  }
+
+  private clearAmbient(): void {
+    for (const creature of this.ambient) creature.node.destroy({ children: true });
+    this.ambient = [];
+  }
+
+  private spawnAmbient(rule: AmbientRule): void {
+    const life = rule.minLife + Math.random() * (rule.maxLife - rule.minLife);
+    const width = Math.max(1, this.sceneWidth);
+    const horizon = this.sceneHeight * 0.62;
+    if (rule.kind === 'shootingStar') {
+      const node = new Graphics()
+        .moveTo(0, 0)
+        .lineTo(11, 5)
+        .stroke({ width: 1.4, color: 0xfff4d0, alpha: 0.9 })
+        .circle(11, 5, 1.2)
+        .fill(0xfff4d0);
+      const x = width * (0.15 + Math.random() * 0.65);
+      const y = this.sceneHeight * (0.1 + Math.random() * 0.22);
+      node.rotation = 0.32;
+      node.position.set(x, y);
+      node.alpha = 0;
+      this.lifeLayer.addChild(node);
+      this.ambient.push({
+        kind: rule.kind,
+        node,
+        age: 0,
+        life,
+        originX: x,
+        originY: y,
+        phase: Math.random() * 6.28,
+        dir: 1,
+        speed: 90 + Math.random() * 50,
+        drift: 0,
+      });
+      return;
+    }
+    if (rule.kind === 'bird') {
+      const node = new Container();
+      const count = 2 + Math.floor(Math.random() * 3);
+      for (let index = 0; index < count; index += 1) {
+        const bird = new Graphics()
+          .poly([-4, 0, 0, -3, 4, 0])
+          .stroke({ width: 1.2, color: 0x3a3d44 });
+        bird.x = Math.abs(index - (count - 1) / 2) * 9;
+        bird.y = Math.abs(index - (count - 1) / 2) * -3 + index * 2;
+        node.addChild(bird);
+      }
+      const dir = Math.random() > 0.5 ? 1 : -1;
+      const x = dir > 0 ? -30 : width + 30;
+      const y = this.sceneHeight * (0.14 + Math.random() * 0.22);
+      node.x = x;
+      node.y = y;
+      node.scale.x = dir;
+      this.lifeLayer.addChild(node);
+      this.ambient.push({
+        kind: rule.kind,
+        node,
+        age: 0,
+        life,
+        originX: x,
+        originY: y,
+        phase: Math.random() * 6.28,
+        dir,
+        speed: (width + 60) / life,
+        drift: 0,
+      });
+      return;
+    }
+    if (rule.kind === 'firefly') {
+      const node = new Container();
+      node.addChild(new Graphics().circle(0, 0, 5.5).fill({ color: 0xe8f59a, alpha: 0.16 }));
+      node.addChild(new Graphics().circle(0, 0, 1.4).fill(0xfff8b0));
+      const x = Math.random() * width;
+      const y = horizon * 0.78 + Math.random() * (this.sceneHeight * 0.24);
+      node.position.set(x, y);
+      node.alpha = 0;
+      this.lifeLayer.addChild(node);
+      this.ambient.push({
+        kind: rule.kind,
+        node,
+        age: 0,
+        life,
+        originX: x,
+        originY: y,
+        phase: Math.random() * 6.28,
+        dir: 1,
+        speed: 0,
+        drift: 0,
+      });
+      return;
+    }
+    if (rule.kind === 'butterfly') {
+      const colour = [0xffe08a, 0xf7b7d2, 0xb8d8ff][Math.floor(Math.random() * 3)] ?? 0xffe08a;
+      const node = new Graphics();
+      node.ellipse(-4.5, -1.5, 4.6, 3.6).fill(colour);
+      node.ellipse(4.5, -1.5, 4.6, 3.6).fill(colour);
+      node.ellipse(-3, 1.2, 3, 2.3).fill(colour, 0.85);
+      node.ellipse(3, 1.2, 3, 2.3).fill(colour, 0.85);
+      node.rect(-0.7, -4, 1.4, 8).fill(0x3a3228);
+      const x = 24 + Math.random() * Math.max(1, width - 48);
+      const y = horizon + 6 + Math.random() * 46;
+      node.position.set(x, y);
+      node.alpha = 0;
+      this.lifeLayer.addChild(node);
+      this.ambient.push({
+        kind: rule.kind,
+        node,
+        age: 0,
+        life,
+        originX: x,
+        originY: y,
+        phase: Math.random() * 6.28,
+        dir: 1,
+        speed: 0,
+        drift: 0,
+      });
+      return;
+    }
+    const isLeaf = rule.kind === 'leaf';
+    const leafColour = [0xd9924f, 0xc9652f, 0xe3b04b][Math.floor(Math.random() * 3)] ?? 0xd9924f;
+    const node = new Graphics()
+      .ellipse(0, 0, isLeaf ? 3.2 : 2.6, isLeaf ? 1.7 : 1.4)
+      .fill(isLeaf ? leafColour : 0xffc9dc);
+    const x = 16 + Math.random() * Math.max(1, width - 32);
+    const y = -8;
+    node.position.set(x, y);
+    node.alpha = 0;
+    this.lifeLayer.addChild(node);
+    this.ambient.push({
+      kind: rule.kind,
+      node,
+      age: 0,
+      life,
+      originX: x,
+      originY: y,
+      phase: Math.random() * 6.28,
+      dir: 1,
+      speed: isLeaf ? 22 + Math.random() * 16 : 16 + Math.random() * 12,
+      drift: (Math.random() - 0.5) * 18,
+    });
+  }
+
+  private tickAmbient(dt: number): void {
+    const ground = Math.round(this.sceneHeight * 0.62) + 48;
+    for (let index = this.ambient.length - 1; index >= 0; index -= 1) {
+      const creature = this.ambient[index];
+      if (!creature) continue;
+      creature.age += dt;
+      const node = creature.node;
+      const fadeIn = Math.min(1, creature.age / 0.35);
+      const fadeOut = Math.min(1, Math.max(0, (creature.life - creature.age) / 0.45));
+      node.alpha = fadeIn * fadeOut;
+      switch (creature.kind) {
+        case 'firefly':
+          node.x = creature.originX + Math.sin(creature.age * 0.7 + creature.phase) * 16;
+          node.y = creature.originY + Math.cos(creature.age * 0.5 + creature.phase) * 8;
+          node.alpha = fadeIn * fadeOut * (0.35 + 0.65 * Math.abs(Math.sin(creature.age * 2.3 + creature.phase)));
+          break;
+        case 'butterfly':
+          node.x = creature.originX + Math.sin(creature.age * 0.9 + creature.phase) * 22;
+          node.y = creature.originY + Math.sin(creature.age * 2.3 + creature.phase) * 7;
+          node.scale.x = 0.35 + 0.65 * Math.abs(Math.sin(creature.age * 10 + creature.phase));
+          break;
+        case 'bird':
+          node.x = creature.originX + creature.dir * creature.speed * creature.age;
+          node.y = creature.originY + Math.sin(creature.age * 2 + creature.phase) * 2;
+          break;
+        case 'shootingStar':
+          node.x = creature.originX + creature.age * creature.speed * 0.8;
+          node.y = creature.originY - creature.age * creature.speed * 0.35;
+          break;
+        default:
+          node.x = creature.originX + Math.sin(creature.age * 1.6 + creature.phase) * 10 + creature.drift * creature.age;
+          node.y = creature.originY + creature.speed * creature.age;
+          node.rotation = creature.age * 2.5 + creature.phase;
+          break;
+      }
+      const falls = creature.kind === 'petal' || creature.kind === 'leaf';
+      const gone =
+        creature.age >= creature.life ||
+        node.x < -40 ||
+        node.x > this.sceneWidth + 40 ||
+        (falls && node.y > ground);
+      if (gone) {
+        node.destroy({ children: true });
+        this.ambient.splice(index, 1);
+      }
+    }
   }
 
   private showWorker(house: HouseEntry): void {
@@ -1009,6 +1506,7 @@ export class VillageRenderer {
     this.syncRareVillagers();
     this.syncSeasonal();
     this.syncEventSprite();
+    this.placePet();
     this.clampScroll();
     this.app.render();
   }
@@ -1655,6 +2153,13 @@ export class VillageRenderer {
       label.anchor.set(0.5, 1);
       label.y = resting ? -11 : -14;
       node.addChild(label);
+      node.eventMode = 'static';
+      node.cursor = 'pointer';
+      node.hitArea = new Rectangle(-13, -24, 26, 32);
+      node.on('pointertap', () => {
+        if (this.suppressClick) return;
+        this.greetAgent(agent.id);
+      });
       node.x = homeX;
       node.y = baseY - (resting ? 1 : 4);
       this.villagerLayer.addChild(node);
@@ -2120,6 +2625,7 @@ export class VillageRenderer {
         }
       }
       this.tickChatter(deltaMs / 1000);
+      this.tickLife(deltaMs / 1000);
       for (const sprite of this.rareSprites.values()) {
         sprite.x += sprite.dir * sprite.speed * (deltaMs / 1000);
         if (sprite.x < 16) {
