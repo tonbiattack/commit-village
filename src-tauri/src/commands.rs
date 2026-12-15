@@ -220,7 +220,7 @@ fn setup_status_inner(state: &AppState) -> AppResult<SetupStatus> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn setup_status(app: AppHandle) -> AppResult<SetupStatus> {
     setup_status_inner(&app.state::<AppState>())
 }
@@ -304,7 +304,7 @@ pub async fn check_token_permissions(app: AppHandle) -> AppResult<Option<views::
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_token(app: AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -320,7 +320,7 @@ pub fn clear_token(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn switch_account(app: AppHandle, login: String) -> AppResult<()> {
     let state = app.state::<AppState>();
     {
@@ -446,7 +446,7 @@ fn list_repositories_inner(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_repository_selection(app: AppHandle, ids: Vec<i64>) -> AppResult<()> {
     let state = app.state::<AppState>();
     {
@@ -483,7 +483,7 @@ pub fn set_repository_selection(app: AppHandle, ids: Vec<i64>) -> AppResult<()> 
 
 /// Marks the current "+N new repositories" hint as seen. The repositories
 /// themselves stay untracked, so the user can still add them from the panel.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dismiss_new_repositories(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     {
@@ -633,7 +633,7 @@ fn with_active_connection<T>(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_backfill_days(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
@@ -651,7 +651,7 @@ pub fn set_backfill_days(
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backfill_history(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
@@ -709,7 +709,7 @@ pub fn backfill_history(
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_agent(
     app: AppHandle,
     name: String,
@@ -727,7 +727,7 @@ pub fn add_agent(
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_agent(app: AppHandle, id: i64, status: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -740,7 +740,7 @@ pub fn update_agent(app: AppHandle, id: i64, status: String) -> AppResult<Villag
 /// Optional prestige reset: keeps the whole recorded history, resets gold and
 /// decorations, and turns the run into permanent renown.
 /// Spends gold to raise one production facility by a level.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_village(app: AppHandle, name: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -750,7 +750,7 @@ pub fn create_village(app: AppHandle, name: String) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_village(app: AppHandle, id: i64, name: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -760,7 +760,7 @@ pub fn rename_village(app: AppHandle, id: i64, name: String) -> AppResult<Villag
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -770,7 +770,7 @@ pub fn delete_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_active_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -780,7 +780,7 @@ pub fn set_active_village(app: AppHandle, id: i64) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_village_specialization(app: AppHandle, value: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -792,7 +792,7 @@ pub fn set_village_specialization(app: AppHandle, value: String) -> AppResult<Vi
 
 /// Exchanges expedition materials at the local trade post. Local-only; the
 /// demo sandbox has no economy of its own.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn trade_offer(app: AppHandle, offer: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     if is_demo(&lock(&state.db))? {
@@ -807,7 +807,7 @@ pub fn trade_offer(app: AppHandle, offer: String) -> AppResult<VillageState> {
 
 /// Welcomes a village from a public snapshot the user pasted. Never fetches
 /// anything; at most two different villages per local day.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn visit_village(app: AppHandle, json: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     if is_demo(&lock(&state.db))? {
@@ -820,7 +820,7 @@ pub fn visit_village(app: AppHandle, json: String) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_village_repositories(
     app: AppHandle,
     id: i64,
@@ -834,7 +834,7 @@ pub fn set_village_repositories(
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn upgrade_facility(app: AppHandle, id: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -846,7 +846,7 @@ pub fn upgrade_facility(app: AppHandle, id: String) -> AppResult<VillageState> {
 
 /// Buys one extra plot beside the village with gold.
 /// Chooses one evolution branch for a building, charging its gold cost.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn evolve_building(
     app: AppHandle,
     repository_id: i64,
@@ -862,13 +862,13 @@ pub fn evolve_building(
 }
 
 /// Collects today's seasonal harvest.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_tools(app: AppHandle) -> AppResult<Vec<crate::agent_setup::AgentToolView>> {
     let state = app.state::<AppState>();
     Ok(crate::agent_setup::scan(&state.data_dir))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn preview_agent_tool(
     app: AppHandle,
     tool: String,
@@ -877,7 +877,7 @@ pub fn preview_agent_tool(
     crate::agent_setup::preview(&tool, &state.data_dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn apply_agent_tool(
     app: AppHandle,
     tool: String,
@@ -887,7 +887,7 @@ pub fn apply_agent_tool(
     Ok(crate::agent_setup::scan(&state.data_dir))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn revert_agent_tool(
     app: AppHandle,
     tool: String,
@@ -897,7 +897,7 @@ pub fn revert_agent_tool(
     Ok(crate::agent_setup::scan(&state.data_dir))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn test_agent_tool(app: AppHandle) -> AppResult<crate::agent_setup::AgentToolTest> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -909,14 +909,14 @@ pub fn test_agent_tool(app: AppHandle) -> AppResult<crate::agent_setup::AgentToo
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn local_repos(app: AppHandle) -> AppResult<Vec<crate::local_git::LocalRepoView>> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
     crate::local_git::list(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_local_repo(
     app: AppHandle,
     path: String,
@@ -931,7 +931,7 @@ pub fn add_local_repo(
     Ok(repos)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_local_repo(
     app: AppHandle,
     id: i64,
@@ -945,7 +945,7 @@ pub fn remove_local_repo(
     Ok(repos)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_local_repo_enabled(
     app: AppHandle,
     id: i64,
@@ -960,7 +960,7 @@ pub fn set_local_repo_enabled(
     Ok(repos)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_local_repo_repository(
     app: AppHandle,
     id: i64,
@@ -975,7 +975,7 @@ pub fn set_local_repo_repository(
     Ok(repos)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn poll_local_repos(app: AppHandle) -> AppResult<usize> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -991,7 +991,7 @@ pub fn poll_local_repos(app: AppHandle) -> AppResult<usize> {
     Ok(awarded)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn collect_seasonal(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1007,7 +1007,7 @@ pub fn collect_seasonal(app: AppHandle) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn buy_land(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1017,7 +1017,7 @@ pub fn buy_land(app: AppHandle) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn prestige(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1029,7 +1029,7 @@ pub fn prestige(app: AppHandle) -> AppResult<VillageState> {
 
 /// Puts a villager into retirement. The row stays, so their career and history
 /// survive; use `return_agent` to bring them back.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1039,7 +1039,7 @@ pub fn remove_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_agent_job(app: AppHandle, id: i64, job: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1049,7 +1049,7 @@ pub fn set_agent_job(app: AppHandle, id: i64, job: String) -> AppResult<VillageS
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_agent(app: AppHandle, id: i64, name: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     let name = clean_agent_name(&name)?;
@@ -1060,7 +1060,7 @@ pub fn rename_agent(app: AppHandle, id: i64, name: String) -> AppResult<VillageS
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn return_agent(app: AppHandle, id: i64) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_active_connection(&state, |conn, account| {
@@ -1158,12 +1158,12 @@ pub(crate) fn set_click_through_value(app: &AppHandle, enabled: bool) -> AppResu
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_click_through(app: AppHandle, enabled: bool) -> AppResult<()> {
     set_click_through_value(&app, enabled)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_panel_open(app: AppHandle, open: bool) -> AppResult<()> {
     let state = app.state::<AppState>();
     state.panel_open.store(open, Ordering::SeqCst);
@@ -1179,7 +1179,7 @@ pub fn set_panel_open(app: AppHandle, open: bool) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_window_height(app: AppHandle, height: i64) -> AppResult<()> {
     let state = app.state::<AppState>();
     let height = panel::clamp_strip_height(height as f64);
@@ -1204,7 +1204,7 @@ fn json_scalar(value: &Value) -> AppResult<String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     let object = patch
@@ -1277,12 +1277,12 @@ pub fn set_demo_mode_value(app: &AppHandle, enabled: bool) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_demo_mode(app: AppHandle, enabled: bool) -> AppResult<()> {
     set_demo_mode_value(&app, enabled)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn buy_decoration(app: AppHandle, id: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     {
@@ -1308,7 +1308,7 @@ pub fn buy_decoration(app: AppHandle, id: String) -> AppResult<VillageState> {
 /// Switches the growth curve between the standard pacing and the "heavy"
 /// preset for people whose agents commit all day. Levels are recomputed from
 /// stored commits; gold, decorations and history are left untouched.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_balance_preset(app: AppHandle, preset: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     {
@@ -1352,7 +1352,7 @@ fn with_settings_connection<T>(
 
 /// Stores the scenery overrides. "auto" follows the local clock; a fixed
 /// value keeps the village there until the user changes it again.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_scenery(
     app: AppHandle,
     time_of_day: String,
@@ -1399,7 +1399,7 @@ fn apply_balance_preset(conn: &Connection, preset: &str) -> AppResult<()> {
 
 /// Moves a building or decoration. `x` is a fraction of the village
 /// length, so the layout stays sensible after a window resize.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn move_placement(
     app: AppHandle,
     kind: String,
@@ -1412,7 +1412,7 @@ pub fn move_placement(
     collect_state_inner(&state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_placements(app: AppHandle) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     with_settings_connection(&state, clear_placements)?;
@@ -1446,7 +1446,7 @@ fn clear_placements(conn: &Connection) -> AppResult<()> {
 }
 
 /// Manual override of a building's look. `kind = None` restores the guess.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_building_kind(
     app: AppHandle,
     repository_id: i64,
@@ -1493,7 +1493,7 @@ fn apply_building_kind(conn: &Connection, repository_id: i64, kind: Option<&str>
 
 /// Claims today's welcome-back bonus. Safe to call on every launch: a second
 /// call on the same local day returns `alreadyClaimed` and pays nothing.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn claim_daily_bonus(app: AppHandle) -> AppResult<DailyBonus> {
     let state = app.state::<AppState>();
     let bonus = {
@@ -1531,7 +1531,7 @@ pub fn claim_daily_bonus(app: AppHandle) -> AppResult<DailyBonus> {
 
 /// Claims one daily/weekly quest. The reward is keyed by quest + local period,
 /// so paying twice for the same period is impossible even after a re-sync.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn claim_quest(app: AppHandle, id: String) -> AppResult<VillageState> {
     let state = app.state::<AppState>();
     let now = crate::now_ts();
@@ -1597,6 +1597,24 @@ impl Drop for SyncGuard<'_> {
     }
 }
 
+/// Runs the network-bound part of a sync on a dedicated connection. Holding
+/// the shared connection's mutex across GitHub requests stalls every command
+/// and freezes the window for the whole sync, so this connection works
+/// alongside the UI's one thanks to SQLite WAL mode (see `backfill_history`).
+fn sync_into_database(
+    state: &AppState,
+    api: &dyn GitHubApi,
+    account: &str,
+    now: i64,
+) -> AppResult<SyncReport> {
+    let conn = db::open(&state.data_dir.join("commit-village.db"))?;
+    let opts = SyncOptions::from_settings(&Settings::load(&conn)?);
+    let report = sync::sync_account(&conn, api, account, &opts, now)?;
+    game::tick_production(&conn, account, now)?;
+    db::set_setting(&conn, "last_sync_error", "")?;
+    Ok(report)
+}
+
 fn run_sync_inner(app: &AppHandle, state: &AppState) -> AppResult<SyncReport> {
     let account = {
         let conn = lock(&state.db);
@@ -1613,14 +1631,7 @@ fn run_sync_inner(app: &AppHandle, state: &AppState) -> AppResult<SyncReport> {
     let api = GitHubHttp::new(token)?;
 
     let now = crate::now_ts();
-    let report = {
-        let conn = lock(&state.db);
-        let opts = SyncOptions::from_settings(&Settings::load(&conn)?);
-        let report = sync::sync_account(&conn, &api, &account, &opts, now)?;
-        game::tick_production(&conn, &account, now)?;
-        db::set_setting(&conn, "last_sync_error", "")?;
-        report
-    };
+    let report = sync_into_database(state, &api, &account, now)?;
     if let Some(rate) = api.rate_limit() {
         *lock(&state.rate) = Some(rate);
     }
@@ -1633,7 +1644,7 @@ pub async fn sync_now(app: AppHandle) -> AppResult<SyncReport> {
     blocking(app, |app| run_sync(&app)).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn story_list(app: AppHandle) -> AppResult<Vec<crate::stories::StoryView>> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -1643,7 +1654,7 @@ pub fn story_list(app: AppHandle) -> AppResult<Vec<crate::stories::StoryView>> {
     crate::stories::list(&conn, &account, 20)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn expedition_state(app: AppHandle) -> AppResult<crate::expeditions::ExpeditionView> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -1656,7 +1667,7 @@ pub fn expedition_state(app: AppHandle) -> AppResult<crate::expeditions::Expedit
     crate::expeditions::state(&conn, &account, crate::now_ts())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn expedition_start(
     app: AppHandle,
     party: Vec<i64>,
@@ -1683,7 +1694,7 @@ pub fn expedition_start(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn expedition_buy_gear(app: AppHandle, item: String) -> AppResult<()> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -1696,14 +1707,14 @@ pub fn expedition_buy_gear(app: AppHandle, item: String) -> AppResult<()> {
     crate::expeditions::buy_gear(&conn, &account, &item)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn public_settings(app: AppHandle) -> AppResult<PublicSettings> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
     Ok(views::public_settings(&Settings::load(&conn)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn active_account_view(app: AppHandle) -> AppResult<Option<AccountView>> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -1727,7 +1738,7 @@ pub fn active_account_view(app: AppHandle) -> AppResult<Option<AccountView>> {
 
 /// Shows the main window once the first paint is ready. The window starts
 /// hidden so Windows never flashes an empty white strip at login.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn show_window(app: AppHandle) -> AppResult<()> {
     let window = main_window(&app)?;
     position_window(&app)?;
@@ -1775,7 +1786,7 @@ pub fn spawn_scheduler(app: AppHandle) {
 
 /// Runs a backup immediately, even when today's file already exists. The UI
 /// uses this for the "今すぐバックアップ" button.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backup_now(app: AppHandle) -> AppResult<Option<String>> {
     let state = app.state::<AppState>();
     let conn = lock(&state.db);
@@ -2055,7 +2066,7 @@ pub async fn scan_local_repositories(app: AppHandle) -> AppResult<Vec<views::Loc
 }
 
 /// Opens an http(s) link in the user's browser.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_external(url: String) -> AppResult<()> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
@@ -2225,7 +2236,7 @@ mod placement_tests {
 
 /// Claims an active village event. The reward is paid exactly once; a repeat
 /// call reports `already` without paying again.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn claim_event(app: AppHandle, id: i64) -> AppResult<crate::events::ClaimResult> {
     let state = app.state::<AppState>();
     let account = {
@@ -2279,5 +2290,155 @@ mod villager_command_tests {
         let conn = db::open_memory().expect("memory db");
         db::ensure_account(&conn, "octo", None, None).expect("account");
         assert!(apply_add_agent(&conn, "octo", "Claude", "idle", None, "wizard").is_err());
+    }
+}
+
+#[cfg(test)]
+mod freeze_tests {
+    use super::*;
+    use crate::github::*;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// An API whose first `repo` call parks until the test releases it, so the
+    /// test can inspect the shared connection while a sync is mid-network.
+    struct BlockingApi {
+        repo: GithubRepo,
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl GitHubApi for BlockingApi {
+        fn viewer(&self) -> AppResult<GithubUser> {
+            Ok(GithubUser {
+                login: "octocat".into(),
+                name: None,
+                avatar_url: None,
+            })
+        }
+
+        fn list_repos(&self) -> AppResult<Vec<GithubRepo>> {
+            Ok(vec![self.repo.clone()])
+        }
+
+        fn repo(&self, _owner: &str, _name: &str) -> AppResult<GithubRepo> {
+            let _ = self.entered.send(());
+            let _ = self
+                .release
+                .lock()
+                .expect("release lock")
+                .recv_timeout(Duration::from_secs(10));
+            Ok(self.repo.clone())
+        }
+
+        fn branches(&self, _owner: &str, _name: &str) -> AppResult<Vec<GithubBranch>> {
+            Ok(Vec::new())
+        }
+
+        fn commits(
+            &self,
+            _owner: &str,
+            _name: &str,
+            _sha: &str,
+            _since: i64,
+            _max_pages: usize,
+        ) -> AppResult<Vec<GithubCommit>> {
+            Ok(Vec::new())
+        }
+
+        fn pull_commits(
+            &self,
+            _owner: &str,
+            _name: &str,
+            _number: i64,
+        ) -> AppResult<Vec<GithubCommit>> {
+            Ok(Vec::new())
+        }
+
+        fn closed_pulls(&self, _owner: &str, _name: &str, _since: i64) -> AppResult<Vec<GithubPull>> {
+            Ok(Vec::new())
+        }
+
+        fn closed_issues(
+            &self,
+            _owner: &str,
+            _name: &str,
+            _since: i64,
+        ) -> AppResult<Vec<GithubIssue>> {
+            Ok(Vec::new())
+        }
+
+        fn releases(&self, _owner: &str, _name: &str) -> AppResult<Vec<GithubRelease>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn sync_does_not_hold_the_shared_database_lock_while_network_is_pending() {
+        // The OS temp directory may be locked down on Windows; keep the test
+        // database under the build directory instead.
+        let temp_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let dir = tempfile::tempdir_in(temp_root).expect("temp dir");
+        let conn = db::open(&dir.path().join("commit-village.db")).expect("db");
+        db::ensure_account(&conn, "octocat", None, None).expect("account");
+        let repo = GithubRepo {
+            id: 1,
+            name: "village".into(),
+            full_name: "octocat/village".into(),
+            owner: GithubOwner {
+                login: "octocat".into(),
+            },
+            private: false,
+            language: Some("Go".into()),
+            default_branch: Some("main".into()),
+            html_url: Some("https://github.com/octocat/village".into()),
+            pushed_at: Some("2024-01-01T00:00:00Z".into()),
+        };
+        sync::upsert_repositories(
+            &conn,
+            "octocat",
+            std::slice::from_ref(&repo),
+            1_700_000_000,
+        )
+        .expect("repos");
+        conn.execute("UPDATE repositories SET selected = 1", [])
+            .expect("select");
+        let state = Arc::new(AppState::new(conn, dir.path().to_path_buf()));
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let api = BlockingApi {
+            repo,
+            entered: entered_tx,
+            release: Mutex::new(release_rx),
+        };
+        let sync_state = Arc::clone(&state);
+        let sync_thread =
+            std::thread::spawn(move || sync_into_database(&sync_state, &api, "octocat", 1_700_000_000));
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("sync should reach the network step");
+
+        let probe_state = Arc::clone(&state);
+        let (probe_tx, probe_rx) = mpsc::channel();
+        let probe_thread = std::thread::spawn(move || {
+            let conn = lock(&probe_state.db);
+            let value: i64 = conn
+                .query_row("SELECT 1", [], |row| row.get(0))
+                .expect("query");
+            drop(conn);
+            let _ = probe_tx.send(value);
+        });
+        let locked_while_pending = probe_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        let _ = release_tx.send(());
+        let result = sync_thread.join().expect("sync thread");
+        probe_thread.join().expect("probe thread");
+
+        assert!(
+            locked_while_pending,
+            "the shared database lock must stay free while GitHub requests are in flight"
+        );
+        result.expect("sync should succeed");
     }
 }
