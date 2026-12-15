@@ -2835,7 +2835,7 @@ export class Panel {
 
   private async updateSetting(key: string, value: string | boolean): Promise<void> {
     await this.run(async () => {
-      const next = await api.updateSettings({ [key]: typeof value === "boolean" ? String(value) : value });
+      const next = await api.updateSettings({ [key]: value });
       this.state = next;
       this.hooks.toast("設定を保存しました");
       await this.hooks.refresh();
