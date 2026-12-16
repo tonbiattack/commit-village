@@ -31,6 +31,9 @@ pub struct AppState {
     pub panel_open: std::sync::atomic::AtomicBool,
     pub backfilling: std::sync::atomic::AtomicBool,
     pub rate: Mutex<Option<RateLimit>>,
+    /// Latest window position waiting to be persisted (debounced).
+    pub pending_position: Mutex<Option<(i32, i32)>>,
+    pub position_saver_running: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -43,6 +46,8 @@ impl AppState {
             panel_open: std::sync::atomic::AtomicBool::new(false),
             backfilling: std::sync::atomic::AtomicBool::new(false),
             rate: Mutex::new(None),
+            pending_position: Mutex::new(None),
+            position_saver_running: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -1163,6 +1168,84 @@ pub fn set_click_through(app: AppHandle, enabled: bool) -> AppResult<()> {
     set_click_through_value(&app, enabled)
 }
 
+pub fn always_on_top_enabled(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let conn = lock(&state.db);
+    Settings::load(&conn)
+        .map(|settings| settings.bool("always_on_top"))
+        .unwrap_or(false)
+}
+
+pub(crate) fn set_always_on_top_value(app: &AppHandle, enabled: bool) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let window = main_window(app)?;
+    window.set_always_on_top(enabled)?;
+    {
+        let conn = lock(&state.db);
+        db::set_setting(
+            &conn,
+            "always_on_top",
+            if enabled { "true" } else { "false" },
+        )?;
+    }
+    notify(app);
+    Ok(())
+}
+
+/// Applies the saved window preferences at startup. Without this, a saved
+/// "always on top" or click-through state only took effect after the user
+/// toggled it again.
+pub fn apply_window_preferences(app: &AppHandle) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let (always_on_top, click_through) = {
+        let conn = lock(&state.db);
+        let settings = Settings::load(&conn)?;
+        (
+            settings.bool("always_on_top"),
+            settings.bool("click_through"),
+        )
+    };
+    let window = main_window(app)?;
+    window.set_always_on_top(always_on_top)?;
+    window.set_ignore_cursor_events(click_through)?;
+    Ok(())
+}
+
+/// Remembers the dragged window position. Moves arrive continuously while
+/// dragging, so the write is debounced on a short-lived background thread.
+pub fn remember_window_position(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(window) = main_window(app) else {
+        return;
+    };
+    let Ok(position) = window.outer_position() else {
+        return;
+    };
+    *lock(&state.pending_position) = Some((position.x, position.y));
+    if state.position_saver_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        let state = app.state::<AppState>();
+        let pending = lock(&state.pending_position).take();
+        if let Some((x, y)) = pending {
+            let conn = lock(&state.db);
+            let _ = db::set_setting(&conn, "window_x", &x.to_string());
+            let _ = db::set_setting(&conn, "window_y", &y.to_string());
+            continue;
+        }
+        state.position_saver_running.store(false, Ordering::SeqCst);
+        if lock(&state.pending_position).is_none() {
+            break;
+        }
+        if state.position_saver_running.swap(true, Ordering::SeqCst) {
+            break;
+        }
+    });
+}
+
 #[tauri::command(async)]
 pub fn set_panel_open(app: AppHandle, open: bool) -> AppResult<()> {
     let state = app.state::<AppState>();
@@ -1189,7 +1272,7 @@ pub fn set_window_height(app: AppHandle, height: i64) -> AppResult<()> {
     }
     if !state.panel_open.load(Ordering::SeqCst) {
         let window = main_window(&app)?;
-        panel::place_bottom(&window, height)?;
+        panel::resize_anchored(&window, height)?;
     }
     notify(&app);
     Ok(())
@@ -1233,6 +1316,10 @@ pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> 
                 let enabled = json_bool(value, "クリック設定の形式が不正です")?;
                 set_click_through_value(&app, enabled)?;
             }
+            "always_on_top" => {
+                let enabled = json_bool(value, "常時表示設定の形式が不正です")?;
+                set_always_on_top_value(&app, enabled)?;
+            }
             _ => {
                 let text = json_scalar(value)?;
                 let applied =
@@ -1240,13 +1327,9 @@ pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> 
                 if !applied {
                     return Err(AppError::msg(format!("変更できない設定です: {key}")));
                 }
-                if key == "always_on_top" {
-                    let enabled = text == "true";
-                    main_window(&app)?.set_always_on_top(enabled)?;
-                }
                 if key == "window_height" && !state.panel_open.load(Ordering::SeqCst) {
                     let height = text.parse::<f64>().unwrap_or(panel::DEFAULT_STRIP_HEIGHT);
-                    panel::place_bottom(&main_window(&app)?, height)?;
+                    panel::resize_anchored(&main_window(&app)?, height)?;
                 }
                 if key == "balance_preset" {
                     let conn = lock(&state.db);
@@ -1758,18 +1841,34 @@ pub fn show_window(app: AppHandle) -> AppResult<()> {
 /// paint already sits on the taskbar edge instead of a default screen corner.
 pub fn position_window(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let (strip, panel_open) = {
+    let (strip, panel_open, saved) = {
         let conn = lock(&state.db);
+        let settings = Settings::load(&conn)?;
+        let saved = match (
+            settings.raw("window_x").parse::<i32>(),
+            settings.raw("window_y").parse::<i32>(),
+        ) {
+            (Ok(x), Ok(y)) => Some((x, y)),
+            _ => None,
+        };
         (
-            panel::clamp_strip_height(Settings::load(&conn)?.i64("window_height") as f64),
+            panel::clamp_strip_height(settings.i64("window_height") as f64),
             state.panel_open.load(Ordering::SeqCst),
+            saved,
         )
     };
     let window = main_window(app)?;
+    let height = if panel_open {
+        panel::PANEL_HEIGHT.max(strip + 240.0)
+    } else {
+        strip
+    };
     // A panel may already be open (for example when the first-run onboarding
     // opened it before the window was shown). Sizing back to the bare strip
     // here would push the panel off-screen, so match the current state.
-    if panel_open {
+    if let Some((x, y)) = saved {
+        panel::place_at(&window, x, y, height)?;
+    } else if panel_open {
         panel::open_panel(&window, strip)?;
     } else {
         panel::place_bottom(&window, strip)?;
