@@ -64,6 +64,7 @@ pub fn run() {
             // One backup per day; cheap when today's file already exists.
             let _ = backup::run(&conn, &data_dir, now_ts(), false);
             app.manage(AppState::new(conn, data_dir.clone()));
+            let _ = commands::apply_window_preferences(&handle);
 
             // The window starts hidden. The frontend reveals it through
             // `show_window` once the first frame is painted, and this fallback
@@ -80,11 +81,15 @@ pub fn run() {
             commands::spawn_scheduler(handle);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Moved(_) => {
+                commands::remember_window_position(window.app_handle());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,

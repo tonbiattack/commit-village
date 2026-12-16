@@ -633,6 +633,18 @@ window.addEventListener("cv:timelapse", () => void playTimelapse());
 window.addEventListener("cv:save-image", () => void saveVillageImage());
 window.addEventListener("cv:copy-caption", () => void copyCaption());
 
+// Dragging the HUD handle moves the whole strip. We call startDragging
+// explicitly instead of using data-tauri-drag-region so a double click does
+// not maximize the window.
+for (const handle of document.querySelectorAll<HTMLElement>("[data-drag-handle]")) {
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button, a, input, select, textarea, label")) return;
+    event.preventDefault();
+    void api.startDragging().catch(() => undefined);
+  });
+}
+
 void boot();
 
 

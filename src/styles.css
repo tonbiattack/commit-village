@@ -82,6 +82,40 @@ body {
   font-size: 12px;
   letter-spacing: 0.06em;
   color: var(--ink-dim);
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+}
+
+.drag-grip {
+  position: relative;
+  width: 20px;
+  height: 28px;
+  flex: 0 0 auto;
+  pointer-events: auto;
+  cursor: grab;
+  border-radius: 9px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+  user-select: none;
+}
+
+.drag-grip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 8px;
+  height: 12px;
+  background-image: radial-gradient(circle, var(--ink-dim) 1.2px, transparent 1.5px);
+  background-size: 4px 4px;
+}
+
+.brand:active,
+.drag-grip:active,
+.stats:active {
+  cursor: grabbing;
 }
 
 .brand-mark {
@@ -97,6 +131,8 @@ body {
   align-items: stretch;
   gap: 6px;
   pointer-events: auto;
+  cursor: grab;
+  user-select: none;
 }
 
 .stat {

@@ -33,6 +33,25 @@ fn monitor_work_area(window: &WebviewWindow) -> tauri::Result<Option<WorkArea>> 
     )))
 }
 
+fn clamp_axis(value: i32, size: i32, min: i32, max: i32) -> i32 {
+    let upper = (max - size).max(min);
+    value.clamp(min, upper)
+}
+
+fn fit_size(
+    work_w: i32,
+    work_h: i32,
+    scale: f64,
+    logical_width: f64,
+    logical_height: f64,
+) -> (f64, f64) {
+    let width_limit = (work_w as f64 / scale).max(MIN_WIDTH);
+    let width = logical_width.clamp(MIN_WIDTH, width_limit);
+    let height_limit = (work_h as f64 / scale - 16.0).max(MIN_HEIGHT);
+    let height = logical_height.clamp(MIN_HEIGHT, height_limit).min(MAX_HEIGHT);
+    (width, height)
+}
+
 /// Moves the window to the bottom center of the current monitor and resizes it.
 pub fn place_bottom(window: &WebviewWindow, logical_height: f64) -> tauri::Result<()> {
     let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(window)? else {
@@ -41,11 +60,13 @@ pub fn place_bottom(window: &WebviewWindow, logical_height: f64) -> tauri::Resul
     };
 
     let current = window.outer_size()?;
-    let logical_width = (current.width as f64 / scale).clamp(MIN_WIDTH, work_w as f64 / scale);
-    let height_limit = (work_h as f64 / scale - 16.0).max(MIN_HEIGHT);
-    let height = logical_height
-        .clamp(MIN_HEIGHT, height_limit)
-        .min(MAX_HEIGHT);
+    let (logical_width, height) = fit_size(
+        work_w,
+        work_h,
+        scale,
+        current.width as f64 / scale,
+        logical_height,
+    );
 
     let width_px = (logical_width * scale).round() as i32;
     let height_px = (height * scale).round() as i32;
@@ -57,14 +78,105 @@ pub fn place_bottom(window: &WebviewWindow, logical_height: f64) -> tauri::Resul
     Ok(())
 }
 
+/// Places the window at a saved top-left position, clamped to the current
+/// monitor's work area so a disconnected monitor cannot strand the strip.
+pub fn place_at(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    logical_height: f64,
+) -> tauri::Result<()> {
+    let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(window)? else {
+        window.set_size(LogicalSize::new(MIN_WIDTH, logical_height))?;
+        return Ok(());
+    };
+
+    let current = window.outer_size()?;
+    let (logical_width, height) = fit_size(
+        work_w,
+        work_h,
+        scale,
+        current.width as f64 / scale,
+        logical_height,
+    );
+    let width_px = (logical_width * scale).round() as i32;
+    let height_px = (height * scale).round() as i32;
+    let x = clamp_axis(x, width_px, work_x, work_x + work_w);
+    let y = clamp_axis(y, height_px, work_y, work_y + work_h);
+
+    window.set_size(LogicalSize::new(logical_width, height))?;
+    window.set_position(PhysicalPosition::new(x, y))?;
+    Ok(())
+}
+
+/// Resizes the window while keeping its current horizontal position and bottom
+/// edge, so opening the panel or changing the strip height does not snap a
+/// dragged window back to the bottom center.
+pub fn resize_anchored(window: &WebviewWindow, logical_height: f64) -> tauri::Result<()> {
+    let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(window)? else {
+        window.set_size(LogicalSize::new(MIN_WIDTH, logical_height))?;
+        return Ok(());
+    };
+
+    let current_size = window.outer_size()?;
+    let current_pos = window.outer_position()?;
+    let (logical_width, height) = fit_size(
+        work_w,
+        work_h,
+        scale,
+        current_size.width as f64 / scale,
+        logical_height,
+    );
+    let width_px = (logical_width * scale).round() as i32;
+    let height_px = (height * scale).round() as i32;
+    let bottom = current_pos.y + current_size.height as i32;
+    let x = clamp_axis(current_pos.x, width_px, work_x, work_x + work_w);
+    let y = clamp_axis(bottom - height_px, height_px, work_y, work_y + work_h);
+
+    window.set_size(LogicalSize::new(logical_width, height))?;
+    window.set_position(PhysicalPosition::new(x, y))?;
+    Ok(())
+}
+
 pub fn open_panel(window: &WebviewWindow, strip_height: f64) -> tauri::Result<()> {
-    place_bottom(window, PANEL_HEIGHT.max(strip_height + 240.0))
+    resize_anchored(window, PANEL_HEIGHT.max(strip_height + 240.0))
 }
 
 pub fn close_panel(window: &WebviewWindow, strip_height: f64) -> tauri::Result<()> {
-    place_bottom(window, strip_height)
+    resize_anchored(window, strip_height)
 }
 
 pub fn clamp_strip_height(value: f64) -> f64 {
     value.clamp(MIN_HEIGHT, MAX_HEIGHT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_axis_keeps_the_window_inside_the_work_area() {
+        assert_eq!(clamp_axis(-100, 800, 0, 1920), 0);
+        assert_eq!(clamp_axis(1500, 800, 0, 1920), 1120);
+        assert_eq!(clamp_axis(400, 800, 0, 1920), 400);
+        // A window wider than the work area still starts at the work area edge.
+        assert_eq!(clamp_axis(50, 2000, 0, 1920), 0);
+    }
+
+    #[test]
+    fn fit_size_respects_minimums_and_the_work_area() {
+        let (width, height) = fit_size(1920, 1040, 1.0, 1200.0, 220.0);
+        assert_eq!(width, 1200.0);
+        assert_eq!(height, 220.0);
+
+        let (width, height) = fit_size(1920, 1040, 1.0, 100.0, 5000.0);
+        assert_eq!(width, MIN_WIDTH);
+        assert_eq!(height, MAX_HEIGHT);
+
+        let (_, height) = fit_size(1920, 1040, 1.0, 1200.0, 100.0);
+        assert_eq!(height, MIN_HEIGHT);
+
+        let (_, height) = fit_size(1920, 300, 1.0, 1200.0, 500.0);
+        assert_eq!(height, 284.0);
+    }
 }

@@ -125,6 +125,7 @@ export const publicSettings = () => invoke<PublicSettings>('public_settings');
 export const activeAccount = () => invoke<Account | null>('active_account_view');
 export const showWindow = () => invoke<void>('show_window');
 export const hideWindow = () => getCurrentWindow().hide();
+export const startDragging = () => getCurrentWindow().startDragging();
 
 export function onEvent<T>(name: string, handler: (payload: T) => void): Promise<UnlistenFn> {
   return listen<T>(name, (event) => handler(event.payload));
@@ -241,6 +242,7 @@ export const api = {
   activeAccount,
   showWindow,
   hideWindow,
+  startDragging,
   errorMessage,
   onEvent,
 };

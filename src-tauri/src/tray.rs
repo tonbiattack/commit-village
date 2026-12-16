@@ -1,5 +1,5 @@
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
@@ -10,6 +10,14 @@ pub fn build(app: &tauri::App) -> tauri::Result<TrayIcon> {
     let show = MenuItem::with_id(app, "show", "表示", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "隠す", true, None::<&str>)?;
     let sync = MenuItem::with_id(app, "sync", "今すぐ同期", true, None::<&str>)?;
+    let always = CheckMenuItem::with_id(
+        app,
+        "always_on_top",
+        "常に手前に表示",
+        true,
+        commands::always_on_top_enabled(app.handle()),
+        None::<&str>,
+    )?;
     let click = MenuItem::with_id(
         app,
         "click_through",
@@ -19,13 +27,17 @@ pub fn build(app: &tauri::App) -> tauri::Result<TrayIcon> {
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &sync, &click, &separator, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show, &hide, &sync, &always, &click, &separator, &quit],
+    )?;
 
+    let always_for_event = always.clone();
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Commit Village")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "show" => reveal(app),
             "hide" => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -37,6 +49,11 @@ pub fn build(app: &tauri::App) -> tauri::Result<TrayIcon> {
                 std::thread::spawn(move || {
                     let _ = commands::run_sync(&handle);
                 });
+            }
+            "always_on_top" => {
+                let enabled = !commands::always_on_top_enabled(app);
+                let _ = commands::set_always_on_top_value(app, enabled);
+                let _ = always_for_event.set_checked(enabled);
             }
             "click_through" => {
                 let enabled = commands::click_through_enabled(app);
