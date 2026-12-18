@@ -20,6 +20,7 @@ import { KIND_OPTIONS, kindLabel } from "./kinds";
 import { LANDMARKS } from "./landmarks";
 import { sparkline } from "./history";
 import { searchRepositories } from "./repoSearch";
+import { panelSignature } from "./panelSignature";
 import type {
   Achievement,
   AgentJob,
@@ -46,6 +47,8 @@ export interface PanelHooks {
   toast(message: string, kind?: "ok" | "error"): void;
   /** Called after data-changing actions so the strip and renderer refresh. */
   refresh(): Promise<void>;
+  /** Applies a state returned by an action to the whole strip. */
+  applyState(state: VillageState): void;
   /** Moves the village view to the house of the given repository. */
   onFocusRepository?(repositoryId: number): void;
 }
@@ -186,6 +189,8 @@ export class Panel {
   private tokenDraft = "";
   /** 村に表示するリポジトリの検索語。 */
   private villageRepoQuery = "";
+  /** Last panel signature rendered from applyState, to skip no-op repaints. */
+  private signature = "";
 
   constructor(
     private readonly root: HTMLElement,
@@ -209,6 +214,7 @@ export class Panel {
   async open(kind: PanelKind, building?: Building | null): Promise<void> {
     this.kind = kind;
     this.building = building ?? null;
+    this.signature = "";
     this.root.hidden = false;
     this.hooks.setOpen(true);
     await this.reload();
@@ -218,6 +224,7 @@ export class Panel {
     if (!this.kind) return;
     this.kind = null;
     this.building = null;
+    this.signature = "";
     this.root.hidden = true;
     this.hooks.setOpen(false);
   }
@@ -285,6 +292,7 @@ export class Panel {
     if (!this.kind || !this.state) return;
     const state = this.state;
     const setup = this.setup;
+    this.signature = panelSignature(this.kind, state, this.building, setup);
     const titles: Record<PanelKind, string> = {
       settings: setup && !setup.onboardingDone ? "はじめに" : "設定",
       stats: "活動量",
@@ -355,11 +363,9 @@ export class Panel {
     if (state.newRepositories.length > 0) {
       const adopt = (ids: number[], message: string) => {
         void this.run(async () => {
-          await api.adoptNewRepositories(ids);
+          const next = await api.adoptNewRepositories(ids);
           this.hooks.toast(message);
-          await this.hooks.refresh();
-          await this.reload();
-          this.render();
+          this.commit(next);
         });
       };
       const rows = state.newRepositories.map((repo) =>
@@ -408,9 +414,8 @@ export class Panel {
               "通知を消す",
               () => {
                 void this.run(async () => {
-                  await api.dismissNewRepositories();
-                  await this.reload();
-                  this.render();
+                  const next = await api.dismissNewRepositories();
+                  this.commit(next);
                 });
               },
               "button quiet small",
@@ -662,7 +667,6 @@ export class Panel {
                     await api.setRepositorySelection(ids);
                     this.hooks.toast("対象リポジトリを保存しました");
                     await this.hooks.refresh();
-                    await this.reload();
                   });
                 },
                 "button primary",
@@ -764,10 +768,8 @@ export class Panel {
         async () => {
           await this.run(async () => {
             const next = await api.setBalancePreset(preset.id);
-            this.state = next;
             this.hooks.toast(`バランスを「${preset.label}」にしました`);
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           });
         },
         active ? "preset active" : "preset",
@@ -807,10 +809,9 @@ export class Panel {
         if (!confirm("転生するとゴールドと装飾がリセットされます。コミット・実績・記録は残ります。")) return;
         void this.run(async () => {
           try {
-            await api.prestige();
+            const next = await api.prestige();
             this.hooks.toast("転生しました。名声ボーナスが加わりました");
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           } catch (error) {
             this.hooks.toast(api.errorMessage(error), "error");
           }
@@ -851,10 +852,9 @@ export class Panel {
       } else {
         row.append(
           villageAction("表示", async () => {
-            this.state = await api.setActiveVillage(village.id);
+            const next = await api.setActiveVillage(village.id);
             this.hooks.toast("「" + village.name + "」に切り替えました");
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           }),
         );
       }
@@ -862,10 +862,9 @@ export class Panel {
         villageAction("改名", async () => {
           const name = window.prompt("新しい村の名前", village.name);
           if (!name) return;
-          this.state = await api.renameVillage(village.id, name);
+          const next = await api.renameVillage(village.id, name);
           this.hooks.toast("村の名前を変更しました");
-          await this.hooks.refresh();
-          await this.reload();
+          this.commit(next);
         }),
       );
       if (state.villages.length > 1) {
@@ -874,10 +873,9 @@ export class Panel {
             if (!confirm("「" + village.name + "」を削除します。リポジトリは別の村へ移ります。")) {
               return;
             }
-            this.state = await api.deleteVillage(village.id);
+            const next = await api.deleteVillage(village.id);
             this.hooks.toast("村を削除しました");
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           }),
         );
       }
@@ -887,10 +885,9 @@ export class Panel {
       villageAction("＋ 新しい村", async () => {
         const name = window.prompt("新しい村の名前", "新しい村");
         if (!name) return;
-        this.state = await api.createVillage(name);
+        const next = await api.createVillage(name);
         this.hooks.toast("村を作成しました");
-        await this.hooks.refresh();
-        await this.reload();
+        this.commit(next);
       }),
     );
     const activeVillage = state.villages.find((village) => village.active);
@@ -947,14 +944,13 @@ export class Panel {
                 if (shown) selected.delete(repo.id);
                 else selected.add(repo.id);
                 void this.run(async () => {
-                  this.state = await api.setVillageRepositories(activeVillage.id, [...selected]);
+                  const next = await api.setVillageRepositories(activeVillage.id, [...selected]);
                   this.hooks.toast(
                     shown
                       ? `${repo.fullName} を村の表示から外しました`
                       : `${repo.fullName} を村に追加しました`,
                   );
-                  await this.hooks.refresh();
-                  await this.reload();
+                  this.commit(next);
                 });
               },
               shown ? "button ghost" : "button",
@@ -1011,10 +1007,9 @@ export class Panel {
         const upgrade = button("強化 " + cost + "G", () => {
           void this.run(async () => {
             try {
-              await api.upgradeFacility(facility.id);
+              const next = await api.upgradeFacility(facility.id);
               this.hooks.toast(facility.name + " を強化しました");
-              await this.hooks.refresh();
-              await this.reload();
+              this.commit(next);
             } catch (error) {
               this.hooks.toast(api.errorMessage(error), "error");
             }
@@ -1047,10 +1042,9 @@ export class Panel {
       const buy = button("土地を購入 " + cost + "G", () => {
         void this.run(async () => {
           try {
-            await api.buyLand();
+            const next = await api.buyLand();
             this.hooks.toast("土地を購入しました");
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           } catch (error) {
             this.hooks.toast(api.errorMessage(error), "error");
           }
@@ -1072,10 +1066,8 @@ export class Panel {
           patch.season ?? settings.season,
           patch.weather ?? settings.weather,
         );
-        this.state = next;
         this.hooks.toast("景観を変更しました");
-        await this.hooks.refresh();
-        await this.reload();
+        this.commit(next);
       });
     };
     const sceneryChips = (
@@ -1147,9 +1139,8 @@ export class Panel {
     const pickBackfillDays = (days: number) => {
       void this.run(async () => {
         try {
-          this.state = await api.setBackfillDays(days);
-          await this.hooks.refresh();
-          this.reload();
+          const next = await api.setBackfillDays(days);
+          this.commit(next);
         } catch (error) {
           this.hooks.toast(api.errorMessage(error), "error");
         }
@@ -1158,10 +1149,9 @@ export class Panel {
     const startBackfill = (days: number) => {
       void this.run(async () => {
         try {
-          this.state = await api.backfillHistory(days);
+          const next = await api.backfillHistory(days);
           this.hooks.toast("過去のコミットを取り込んでいます");
-          await this.hooks.refresh();
-          this.reload();
+          this.commit(next);
         } catch (error) {
           this.hooks.toast(api.errorMessage(error), "error");
         }
@@ -1245,10 +1235,9 @@ export class Panel {
         { class: "preset-row" },
         button("配置を自動に戻す", () => {
           void this.run(async () => {
-            this.state = await api.resetPlacements();
+            const next = await api.resetPlacements();
             this.hooks.toast("配置を自動に戻しました");
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           });
         }),
       ),
@@ -1278,9 +1267,7 @@ export class Panel {
       statusSelect.addEventListener("change", () => {
         void this.run(async () => {
           const next = await api.updateAgent(agent.id, statusSelect.value);
-          this.state = next;
-          await this.hooks.refresh();
-          await this.reload();
+          this.commit(next);
         });
       });
       const jobSelect = h("select", {
@@ -1295,10 +1282,8 @@ export class Panel {
       jobSelect.addEventListener("change", () => {
         void this.run(async () => {
           const next = await api.setAgentJob(agent.id, jobSelect.value as AgentJob);
-          this.state = next;
           this.hooks.toast(`${agent.name} は${agentJobLabel(jobSelect.value)}になりました`);
-          await this.hooks.refresh();
-          await this.reload();
+          this.commit(next);
         });
       });
       const repo = agent.repositoryId
@@ -1312,10 +1297,8 @@ export class Panel {
             () => {
               void this.run(async () => {
                 const next = await api.returnAgent(agent.id);
-                this.state = next;
                 this.hooks.toast(`${agent.name} が村に戻りました`);
-                await this.hooks.refresh();
-                await this.reload();
+                this.commit(next);
               });
             },
             "linkish",
@@ -1328,10 +1311,8 @@ export class Panel {
             () => {
               void this.run(async () => {
                 const next = await api.removeAgent(agent.id);
-                this.state = next;
                 this.hooks.toast(`${agent.name} は引退しました（経歴は残ります）`);
-                await this.hooks.refresh();
-                await this.reload();
+                this.commit(next);
               });
             },
             "linkish",
@@ -1407,10 +1388,8 @@ export class Panel {
         void this.run(async () => {
           const repoId = addRepo.value ? Number(addRepo.value) : null;
           const next = await api.addAgent(nameInput.value, addStatus.value, repoId, addJob.value as AgentJob);
-          this.state = next;
           this.hooks.toast(`${nameInput.value.trim() || "エージェント"} を村人にしました`);
-          await this.hooks.refresh();
-          await this.reload();
+          this.commit(next);
         });
       },
       "primary",
@@ -1546,7 +1525,6 @@ export class Panel {
             await api.setLocalRepoRepository(local.id, select.value ? Number(select.value) : null);
             this.hooks.toast("割り当てを変更しました");
             await this.hooks.refresh();
-            await this.reload();
           });
         });
         rows.append(
@@ -1562,7 +1540,6 @@ export class Panel {
                 void this.run(async () => {
                   await api.setLocalRepoEnabled(local.id, checked);
                   await this.hooks.refresh();
-                  await this.reload();
                 });
               }),
               button(
@@ -1572,7 +1549,6 @@ export class Panel {
                     await api.removeLocalRepo(local.id);
                     this.hooks.toast("監視をやめました");
                     await this.hooks.refresh();
-                    await this.reload();
                   });
                 },
                 "button",
@@ -1623,7 +1599,6 @@ export class Panel {
                 pathInput.value = "";
                 this.hooks.toast("監視を開始しました");
                 await this.hooks.refresh();
-                await this.reload();
               });
             },
             "primary",
@@ -1641,7 +1616,6 @@ export class Panel {
                   count > 0 ? `${count} 件を反映しました` : "新しいコミットはありません",
                 );
                 await this.hooks.refresh();
-                await this.reload();
               });
             },
             "button",
@@ -1678,10 +1652,9 @@ export class Panel {
       select.addEventListener("change", () => {
         void this.run(async () => {
           const value = select.value === "" ? null : (select.value as BuildingKind);
-          await api.setBuildingKind(building.repositoryId, value);
+          const next = await api.setBuildingKind(building.repositoryId, value);
           this.hooks.toast("建物の外観を変更しました");
-          await this.hooks.refresh();
-          await this.reload();
+          this.commit(next);
         });
       });
       kindRows.append(
@@ -1743,10 +1716,9 @@ export class Panel {
               `${option.name} ${option.cost}G・+${option.bonusPercent}%`,
               () => {
                 void this.run(async () => {
-                  await api.evolveBuilding(building.repositoryId, tier.tier, option.id);
+                  const next = await api.evolveBuilding(building.repositoryId, tier.tier, option.id);
                   this.hooks.toast(`${option.name} に進化しました`);
-                  await this.hooks.refresh();
-                  await this.reload();
+                  this.commit(next);
                 });
               },
               `evo-button${affordable ? "" : " disabled"}`,
@@ -1791,7 +1763,6 @@ export class Panel {
           await api.setDemoMode(checked);
           this.hooks.toast(checked ? "デモ村を表示しています" : "実データに戻しました");
           await this.hooks.refresh();
-          await this.reload();
         });
       }),
       h(
@@ -1809,10 +1780,9 @@ export class Panel {
         button("保存先を保存", async () => {
           const value = backupInput.value.trim();
           await this.run(async () => {
-            await api.updateSettings({ backup_dir: value } as unknown as Partial<PublicSettings>);
+            const next = await api.updateSettings({ backup_dir: value } as unknown as Partial<PublicSettings>);
             this.hooks.toast(value ? "保存先を変更しました" : "保存先を既定に戻しました");
-            await this.hooks.refresh();
-            await this.reload();
+            this.commit(next);
           });
         }),
       ),
@@ -1831,7 +1801,6 @@ export class Panel {
             const path = await api.backupNow();
             this.hooks.toast(path ? `バックアップを保存しました: ${path}` : "バックアップを保存できませんでした");
             await this.hooks.refresh();
-            await this.reload();
           });
         }),
       ),
@@ -1846,7 +1815,6 @@ export class Panel {
               await api.deleteLocalData();
               this.hooks.toast("ローカルデータを削除しました");
               await this.hooks.refresh();
-              await this.reload();
             });
           },
           "button danger",
@@ -1884,7 +1852,6 @@ export class Panel {
                 : `+${formatGold(report.gold)} ゴールド`,
             );
             await this.hooks.refresh();
-            await this.reload();
           });
         }, "button primary"),
       ),
@@ -1981,8 +1948,8 @@ export class Panel {
       );
       button.addEventListener("click", async () => {
         try {
-          await api.setVillageSpecialization(spec.id);
-          this.hooks.refresh();
+          const next = await api.setVillageSpecialization(spec.id);
+          this.commit(next);
         } catch (error) {
           console.error("specialization", error);
         }
@@ -2526,10 +2493,9 @@ export class Panel {
         async () => {
           await this.run(async () => {
             try {
-              await api.buyDecoration(item.id);
+              const next = await api.buyDecoration(item.id);
               this.hooks.toast(`${item.name} を設置しました`);
-              await this.hooks.refresh();
-              await this.reload();
+              this.commit(next);
             } catch (error) {
               this.hooks.toast(api.errorMessage(error), "error");
             }
@@ -2591,9 +2557,9 @@ export class Panel {
           () => {
             void (async () => {
               try {
-                await api.claimQuest(quest.id);
+                const next = await api.claimQuest(quest.id);
                 this.hooks.toast(`${quest.title}: +${quest.reward} G`);
-                await this.hooks.refresh();
+                this.commit(next);
               } catch (error) {
                 this.hooks.toast(api.errorMessage(error), "error");
               }
@@ -2890,9 +2856,8 @@ export class Panel {
   private async updateSetting(key: string, value: string | boolean): Promise<void> {
     await this.run(async () => {
       const next = await api.updateSettings({ [key]: value });
-      this.state = next;
       this.hooks.toast("設定を保存しました");
-      await this.hooks.refresh();
+      this.commit(next);
     });
   }
 
@@ -2922,13 +2887,26 @@ export class Panel {
     }
   }
 
+  /** Applies a state returned by an action to the strip and this panel. */
+  private commit(next: VillageState): void {
+    this.hooks.applyState(next);
+    this.applyState(next);
+  }
+
   /** Repaints after a sync or tick without refetching the repository list. */
   applyState(state: VillageState): void {
     this.state = state;
     if (!this.kind) return;
+    if (this.kind === "building" && this.building) {
+      const live = state.buildings.find((entry) => entry.repositoryId === this.building?.repositoryId);
+      if (live) this.building = live;
+    }
     // 5秒ごとの自動更新で入力中のフィールドが作り直され、打ちかけの
     // トークンが消えるのを防ぐ。フォーカスが外れた次の更新で描き直す。
     if (this.isEditing()) return;
+    const nextSignature = panelSignature(this.kind, state, this.building, this.setup);
+    if (nextSignature === this.signature) return;
+    this.signature = nextSignature;
     this.render();
   }
 

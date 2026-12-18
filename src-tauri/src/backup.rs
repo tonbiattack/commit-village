@@ -42,7 +42,11 @@ pub fn run(
     std::fs::create_dir_all(&directory)?;
     let target = directory.join(format!("commit-village-{today}.db"));
     if target.exists() && !force {
-        db::set_setting(conn, KEY_LAST, &today)?;
+        // The scheduler checks every few seconds; only record the date when it
+        // actually changes so an existing backup causes no needless WAL writes.
+        if db::get_setting(conn, KEY_LAST)?.as_deref() != Some(today.as_str()) {
+            db::set_setting(conn, KEY_LAST, &today)?;
+        }
         return Ok(Some(target));
     }
     if target.exists() {
@@ -124,6 +128,34 @@ mod tests {
         db::set_setting(&conn, "backup_enabled", "false").unwrap();
         assert!(run(&conn, &dir, 1_790_000_000, false).unwrap().is_none());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn existing_backup_does_not_rewrite_settings_every_tick() {
+        let dir = temp_dir("tick");
+        let conn = db::open_memory().unwrap();
+        let now = 1_790_000_000;
+        let today = crate::views::local_day(now);
+        run(&conn, &dir, now, false).unwrap().expect("backup");
+        assert_eq!(
+            db::get_setting(&conn, KEY_LAST).unwrap().as_deref(),
+            Some(today.as_str())
+        );
+        let before = conn.total_changes();
+        for _ in 0..5 {
+            run(&conn, &dir, now, false).unwrap();
+        }
+        assert_eq!(conn.total_changes(), before, "no settings writes when unchanged");
+
+        // A missing or stale date still gets recorded.
+        conn.execute("DELETE FROM settings WHERE key = ?1", [KEY_LAST])
+            .unwrap();
+        run(&conn, &dir, now, false).unwrap();
+        assert_eq!(
+            db::get_setting(&conn, KEY_LAST).unwrap().as_deref(),
+            Some(today.as_str())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
