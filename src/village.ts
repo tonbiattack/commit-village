@@ -2,7 +2,8 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 
 import { dayPhase, languageKey, truncate, type DayPhase } from './format';
-import { resolvePhase, resolveSeason, resolveWeather, type SceneryWeather } from './scenery';
+import { type SceneryWeather } from './scenery';
+import { resolveScenery, sceneSignature } from './sceneSignature';
 import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season';
 import { stageFor } from './stage';
 import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
@@ -272,6 +273,9 @@ export class VillageRenderer {
   private lastTalkAt = new Map<number, number>();
   private talkUntil = new Map<number, number>();
   private lastLevels = new Map<number, number>();
+  private sceneSignature = '';
+  /** Live agent rows keyed by id, refreshed only when a new state arrives. */
+  private liveAgents = new Map<number, Agent>();
   private scrollX = 0;
   private maxScroll = 0;
   private dragging = false;
@@ -386,25 +390,42 @@ export class VillageRenderer {
   }
 
   update(state: VillageState): void {
-    this.setScenery(state.settings);
+    const scenery = resolveScenery(state.settings);
+    if (
+      scenery.phase !== this.phase ||
+      scenery.season !== this.season ||
+      scenery.weather !== this.weather
+    ) {
+      this.phase = scenery.phase;
+      this.season = scenery.season;
+      this.weather = scenery.weather;
+      this.tint = seasonalTint(scenery.season);
+    }
     const levelled: number[] = [];
     for (const agent of state.agents) {
       const before = this.lastLevels.get(agent.id);
       if (before !== undefined && agent.level > before) levelled.push(agent.id);
     }
     this.lastLevels = new Map(state.agents.map((agent) => [agent.id, agent.level]));
+    this.liveAgents = new Map(state.agents.map((agent) => [agent.id, agent]));
     this.state = state;
     this.animations = state.settings.animations;
     this.lowPower = state.settings.lowPower;
     this.clickThrough = state.settings.clickThrough;
     this.chatterEnabled = state.settings.chatter !== false;
-    this.app && (this.app.ticker.maxFPS = this.lowPower ? 15 : 30);
     if (!this.chatterEnabled || !this.animations) {
       this.clearBubbles();
       this.clearPetBubble();
     }
     if (!this.animations || this.lowPower) this.clearAmbient();
-    this.rebuild();
+    // Polls that carry no visual change (wallet ticks, timestamps) skip the
+    // full layer rebuild; the ticker state still follows settings/visibility.
+    const signature = sceneSignature(state, scenery);
+    if (signature !== this.sceneSignature) {
+      this.sceneSignature = signature;
+      this.rebuild();
+    }
+    this.applyTickerState();
     this.emitTokenBursts(state);
     if (this.chatterEnabled && this.animations) {
       for (const id of levelled) {
@@ -1408,20 +1429,6 @@ export class VillageRenderer {
         spin: (Math.random() - 0.5) * 6,
       });
     }
-  }
-
-  /** Applies the user's scenery overrides; "auto" keeps the local clock. */
-  setScenery(settings: { timeOfDay: string; season: string; weather: string }): void {
-    const now = new Date();
-    const phase = resolvePhase(now, settings.timeOfDay);
-    const season = resolveSeason(now, settings.season);
-    const weather = resolveWeather(season, settings.weather);
-    if (phase === this.phase && season === this.season && weather === this.weather) return;
-    this.phase = phase;
-    this.season = season;
-    this.weather = weather;
-    this.tint = seasonalTint(season);
-    if (this.app) this.layout();
   }
 
   resize(): void {
@@ -2725,7 +2732,7 @@ export class VillageRenderer {
       }
     }
     if (this.animations) {
-      const liveAgents = new Map(this.state.agents.map((agent) => [agent.id, agent]));
+      const liveAgents = this.liveAgents;
       const fxAllowed = effectsAllowed(this.agents.length, this.lowPower, this.animations);
       for (const agent of this.agents) {
         const live = liveAgents.get(agent.id);

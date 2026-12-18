@@ -769,9 +769,10 @@ pub fn build_state(
          JOIN repositories r ON r.id = b.repository_id
          LEFT JOIN building_kinds k ON k.repository_id = b.repository_id
          WHERE r.account_id = ?1 AND r.selected = 1
+           AND r.id IN (SELECT repository_id FROM village_repositories WHERE village_id = ?2)
          ORDER BY b.level DESC, r.full_name ASC",
     )?;
-    let rows = stmt.query_map(params![account_id], |row| {
+    let rows = stmt.query_map(params![account_id, active_village], |row| {
         let private: i64 = row.get(10)?;
         let masked = private == 1 && mask_private;
         let owner: String = row.get(1)?;
@@ -1484,6 +1485,28 @@ mod tests {
             .catalog
             .iter()
             .all(|decoration| decoration.position.is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn buildings_are_scoped_to_the_active_village() -> AppResult<()> {
+        let conn = db::open_memory()?;
+        seed(&conn)?;
+        crate::game::ensure_building(&conn, 1, Some("Rust"))?;
+        crate::game::ensure_building(&conn, 2, Some("TypeScript"))?;
+        let first = crate::villages::ensure(&conn, "a", 0)?;
+        let second = crate::villages::create(&conn, "a", "second", 0)?;
+        crate::villages::set_repos(&conn, "a", second, &[2])?;
+        crate::villages::set_active(&conn, "a", second)?;
+
+        let state = build_state(&conn, "a", false, false, &RuntimeSync::default())?;
+        let ids: Vec<i64> = state.buildings.iter().map(|b| b.repository_id).collect();
+        assert_eq!(ids, vec![2]);
+
+        crate::villages::set_active(&conn, "a", first)?;
+        let state = build_state(&conn, "a", false, false, &RuntimeSync::default())?;
+        let ids: Vec<i64> = state.buildings.iter().map(|b| b.repository_id).collect();
+        assert_eq!(ids, vec![1]);
         Ok(())
     }
 

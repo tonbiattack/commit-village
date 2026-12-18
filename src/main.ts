@@ -118,21 +118,30 @@ function playActivityEvents(next: VillageState): void {
   }
 }
 
+let questKey = "";
+let eventPillKey = "";
+
 function updateHud(next: VillageState): void {
   state = next;
   sfx.setEnabled(next.settings.sound);
-  gold.textContent = formatGold(next.wallet.gold);
-  gold.title =
+  const goldText = formatGold(next.wallet.gold);
+  if (gold.textContent !== goldText) gold.textContent = goldText;
+  const goldTitle =
     next.wallet.incomeBonusPercent > 0
       ? `装飾ボーナス +${next.wallet.incomeBonusPercent}% を含みます`
       : "コントリビューションで貯まるゴールド";
-  rate.textContent = formatRate(next.wallet.perHour);
-  today.textContent = String(next.stats.today);
-  buildings.textContent = String(next.buildings.length);
+  if (gold.title !== goldTitle) gold.title = goldTitle;
+  const rateText = formatRate(next.wallet.perHour);
+  if (rate.textContent !== rateText) rate.textContent = rateText;
+  const todayText = String(next.stats.today);
+  if (today.textContent !== todayText) today.textContent = todayText;
+  const buildingText = String(next.buildings.length);
+  if (buildings.textContent !== buildingText) buildings.textContent = buildingText;
 
   const progress = stageFor(next.totals.commitsSeen);
   const remaining = commitsToNext(next.totals.commitsSeen);
-  stageChip.textContent = `棟 / ${progress.stage.label}`;
+  const stageText = `棟 / ${progress.stage.label}`;
+  if (stageChip.textContent !== stageText) stageChip.textContent = stageText;
   stageChip.title =
     remaining !== null && progress.next
       ? `${progress.next.label}まで あと ${formatGold(remaining)} コミット`
@@ -147,17 +156,22 @@ function updateHud(next: VillageState): void {
     .sort((a, b) => a.toNextLevel - b.toNextLevel)[0];
   if (goal) {
     quest.hidden = false;
-    quest.replaceChildren();
-    const label = document.createElement("span");
-    label.textContent = "つぎのレベルまで";
-    const amount = document.createElement("strong");
-    amount.textContent = `${formatGold(goal.toNextLevel)} コミット`;
-    const name = document.createElement("span");
-    name.className = "quest-name";
-    name.textContent = goal.name;
-    quest.append(label, amount, name);
+    const key = `${goal.repositoryId}:${goal.toNextLevel}:${goal.name}`;
+    if (key !== questKey) {
+      questKey = key;
+      quest.replaceChildren();
+      const label = document.createElement("span");
+      label.textContent = "つぎのレベルまで";
+      const amount = document.createElement("strong");
+      amount.textContent = `${formatGold(goal.toNextLevel)} コミット`;
+      const name = document.createElement("span");
+      name.className = "quest-name";
+      name.textContent = goal.name;
+      quest.append(label, amount, name);
+    }
   } else {
     quest.hidden = true;
+    questKey = "";
   }
 
   if (next.newRepositories.length > 0) {
@@ -211,6 +225,7 @@ function updateEventPill(next: VillageState): void {
   if (!event) {
     eventPill.hidden = true;
     eventExpiresAt = 0;
+    eventPillKey = "";
     return;
   }
   const icons: Record<string, string> = { merchant: "🛒", chest: "🎁", traveler: "🧳", festival: "🏮" };
@@ -218,16 +233,23 @@ function updateEventPill(next: VillageState): void {
   eventPill.hidden = false;
   eventPill.dataset.kind = event.kind;
   eventPill.title = `${event.message}\n受け取ると +${formatGold(event.rewardGold)} G`;
-  eventPill.replaceChildren(
-    span("event-icon", icons[event.kind] ?? "✨"),
-    span("event-label", event.label),
-    span("event-gain", `+${formatGold(event.rewardGold)} G`),
-    span("event-clock", clockText(event.expiresAt)),
-  );
-  eventPill.classList.remove("pulse");
-  // Restart the attention pulse for every newly arrived event.
-  void eventPill.offsetWidth;
-  eventPill.classList.add("pulse");
+  const key = `${event.id}:${event.label}:${event.rewardGold}`;
+  const clock = eventPill.querySelector<HTMLElement>(".event-clock");
+  if (key !== eventPillKey || !clock) {
+    eventPillKey = key;
+    eventPill.replaceChildren(
+      span("event-icon", icons[event.kind] ?? "✨"),
+      span("event-label", event.label),
+      span("event-gain", `+${formatGold(event.rewardGold)} G`),
+      span("event-clock", clockText(event.expiresAt)),
+    );
+    eventPill.classList.remove("pulse");
+    // Restart the attention pulse only when a new event arrives.
+    void eventPill.offsetWidth;
+    eventPill.classList.add("pulse");
+  } else {
+    clock.textContent = clockText(event.expiresAt);
+  }
 }
 
 async function claimEvent(): Promise<void> {
@@ -249,14 +271,31 @@ async function claimEvent(): Promise<void> {
     eventPill.disabled = false;
   }
 }
+let refreshInFlight = false;
+let refreshQueued = false;
+
+function applyState(next: VillageState): void {
+  updateHud(next);
+  if (rendererReady) renderer.update(next);
+  panel.applyState(next);
+}
+
 async function refresh(): Promise<void> {
+  if (refreshInFlight) {
+    refreshQueued = true;
+    return;
+  }
+  refreshInFlight = true;
   try {
-    const next = await api.getState();
-    updateHud(next);
-    if (rendererReady) renderer.update(next);
-    panel.applyState(next);
+    do {
+      refreshQueued = false;
+      const next = await api.getState();
+      applyState(next);
+    } while (refreshQueued);
   } catch (error) {
     showToast(api.errorMessage(error), "error");
+  } finally {
+    refreshInFlight = false;
   }
 }
 
@@ -293,20 +332,14 @@ const renderer = new VillageRenderer(scene, canvas, {
   onPlace(kind, refId, x) {
     void api
       .movePlacement(kind, refId, x)
-      .then((next) => {
-        state = next;
-        updateHud(next);
-        if (rendererReady) renderer.update(next);
-      })
+      .then((next) => applyState(next))
       .catch((error) => showToast(api.errorMessage(error), "error"));
   },
   onCollectSeasonal() {
     void api
       .collectSeasonal()
       .then((next) => {
-        state = next;
-        updateHud(next);
-        if (rendererReady) renderer.update(next);
+        applyState(next);
         sfx.play("coin");
         showToast(`${next.seasonal.label}の実りを集めました +60G`, "ok");
       })
@@ -355,6 +388,10 @@ const panel = new Panel($("#panel"), $("#panel-title"), $("#panel-body"), {
   },
   toast: showToast,
   refresh,
+  applyState(next) {
+    updateHud(next);
+    if (rendererReady) renderer.update(next);
+  },
   onFocusRepository(repositoryId) {
     if (rendererReady) renderer.focus(repositoryId);
     panel.close();
@@ -522,8 +559,7 @@ async function boot(): Promise<void> {
   try {
     const next = await api.getState();
     const setup = await api.setupStatus();
-    updateHud(next);
-    if (rendererReady) renderer.update(next);
+    applyState(next);
     if (!setup.onboardingDone && !next.hasToken && !next.demo) {
       await panel.open("settings");
     }
