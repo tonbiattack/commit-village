@@ -17,13 +17,14 @@ integrations/agent-event.ps1  ── 1 行の JSON を追記 ──▶  %APPDATA
 
 - イベントは**ローカルのファイルに 1 行ずつ追記するだけ**です。ネットワーク送信もトークンも不要です。
 - アプリは読んだファイルを削除します。書き込みは追記なので、同時に複数のエージェントが書いても行が混ざりません。
-- 同じ `agent` + セッションのイベントは同じ村人を更新します（`id` で重複を排除）。
-- `working` のまま 15 分イベントが来ない村人は、自動的に `idle` に戻ります。
+- 同じ `agent` + `instance`（セッション）のイベントは同じ村人を更新します（`id` で重複を排除）。`instance` が違えば同じ名前でも別の村人になるため、並列セッションも見分けられます。
+- `instance` が無い古いイベントは名前で1人の村人に対応します。初めて `instance` 付きイベントが届くと、その村人を引き継ぎます。
+- 新しいイベントを受信していない村人は「未接続」、15 分以上届いていない村人は「応答なし」として薄く表示し、作業中には見せません。
 
 ## イベント形式
 
 ```json
-{"id":"Claude Code::s-123::working::1765000000::ab12cd34","agent":"Claude Code","status":"working","repository":"owner/repo","at":1765000000}
+{"id":"Claude Code::s-123::working::1765000000::ab12cd34","agent":"Claude Code","status":"working","instance":"s-123","repository":"owner/repo","at":1765000000}
 ```
 
 | フィールド | 必須 | 内容 |
@@ -32,7 +33,8 @@ integrations/agent-event.ps1  ── 1 行の JSON を追記 ──▶  %APPDATA
 | `agent` | はい | 村人として表示する名前（例: `Claude Code`, `DSH`, `OpenCode`） |
 | `status` | はい | `working` / `idle` / `resting` |
 | `repository` | いいえ | `owner/repo`。一致する建物のそばに村人が現れる。省略時は村の中央 |
-| `at` | いいえ | Unix 秒。省略時はアプリの現在時刻 |
+| `instance` | いいえ | セッションID（`session` / `sessionId` も可）。同じ名前の並列セッションを別々の村人として表示する |
+| `at` | いいえ | Unix 秒。省略時はアプリの現在時刻。古い時刻のイベントは新しい状態を上書きしない |
 
 ## 使い方
 

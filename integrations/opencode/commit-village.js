@@ -51,6 +51,7 @@ export function buildEvent({ agent = "OpenCode", status, repository, sessionId, 
     status,
     at,
   };
+  if (sessionId) event.instance = sessionId;
   if (repository) event.repository = repository;
   return event;
 }

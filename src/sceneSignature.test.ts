@@ -33,6 +33,7 @@ function agent(overrides: Partial<Agent> = {}): Agent {
     repositoryId: 1,
     activity: 0,
     lastEventAt: 0,
+    lastSeenAt: 0,
     job: "artisan",
     xp: 0,
     level: 2,

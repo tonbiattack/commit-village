@@ -121,7 +121,15 @@ CREATE TABLE IF NOT EXISTS event_state (
 );
 "#;
 
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 28;
+
+/// Independent AI sessions sharing a display name are separate villagers.
+/// `instance_key` is empty for events that do not carry a session identity.
+pub const SCHEMA_V28: &str = r#"
+ALTER TABLE villager_agents ADD COLUMN instance_key TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_villager_agents_instance
+    ON villager_agents(account_id, instance_key);
+"#;
 
 pub const SCHEMA_V24: &str = r#"
 -- The village chronicle: short stories derived from GitHub activity. Only
@@ -595,6 +603,9 @@ pub fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 27 {
         conn.execute_batch(SCHEMA_V27)?;
+    }
+    if version < 28 {
+        conn.execute_batch(SCHEMA_V28)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
     for (key, value) in DEFAULT_SETTINGS {

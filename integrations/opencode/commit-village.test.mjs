@@ -30,6 +30,7 @@ test("buildEvent fills the documented shape and a unique id", () => {
   assert.equal(event.status, "working");
   assert.equal(event.repository, "acme/village");
   assert.equal(event.at, 1_700_000_000);
+  assert.equal(event.instance, "s1");
   assert.match(event.id, /^OpenCode::s1::working::1700000000::[0-9a-f]{8}$/);
 
   const again = buildEvent({ status: "working", sessionId: "s1", now: 1_700_000_000_000 });

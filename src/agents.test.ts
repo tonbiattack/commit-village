@@ -5,6 +5,8 @@ import {
   AGENT_STATUSES,
   agentJobIcon,
   agentJobLabel,
+  agentLifeLabel,
+  agentLifeState,
   agentStatusColor,
   agentStatusLabel,
   careerLabel,
@@ -25,6 +27,17 @@ describe("agents", () => {
   it("colors working agents brighter than resting ones", () => {
     expect(agentStatusColor("working")).not.toBe(agentStatusColor("resting"));
     expect(agentStatusColor("unknown")).toBe(agentStatusColor("idle"));
+  });
+
+  it("derives life states without presenting silent agents as working", () => {
+    const now = 10_000;
+    expect(agentLifeState({ status: "working", lastEventAt: now - 10, lastSeenAt: now - 5 }, now)).toBe("working");
+    expect(agentLifeState({ status: "resting", lastEventAt: now - 10, lastSeenAt: now }, now)).toBe("resting");
+    expect(agentLifeState({ status: "idle", lastEventAt: now - 10, lastSeenAt: now - 10 }, now)).toBe("idle");
+    expect(agentLifeState({ status: "working", lastEventAt: 0, lastSeenAt: 0 }, now)).toBe("unknown");
+    expect(agentLifeState({ status: "working", lastEventAt: now - 901, lastSeenAt: now - 901 }, now)).toBe("disconnected");
+    expect(agentLifeLabel("unknown")).toBe("未接続");
+    expect(agentLifeLabel("disconnected")).toBe("応答なし");
   });
 
   it("labels and icons every job", () => {

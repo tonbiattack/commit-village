@@ -243,6 +243,8 @@ export interface Agent {
   /** Recent event density (0..12): higher means the agent has been busy. */
   activity: number;
   lastEventAt: number;
+  /** Last time the adapter reported this session; 0 means never observed. */
+  lastSeenAt: number;
   /** Profession; cosmetic and chosen by the user. */
   job: AgentJob;
   xp: number;

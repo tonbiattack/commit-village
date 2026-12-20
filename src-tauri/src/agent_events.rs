@@ -39,6 +39,9 @@ pub struct AgentEvent {
     pub at: i64,
     /// Optional token usage. Adapters that do not report usage leave this at 0.
     pub tokens: i64,
+    /// Session/process identity so two sessions with the same tool name can be
+    /// shown as two villagers. Empty when the adapter does not send one.
+    pub instance: String,
 }
 
 /// Accepts the English state names plus the Japanese labels used by the UI.
@@ -69,6 +72,13 @@ pub fn parse_line(line: &str) -> Result<AgentEvent, String> {
         .and_then(|raw| normalize_status(&raw).map(str::to_string))
         .ok_or("status は working / idle / resting のいずれかにしてください")?;
     let repository = text("repository");
+    // `session` / `sessionId` are accepted as aliases so existing adapters
+    // that already know their session id can opt in without a new field name.
+    let instance = text("instance")
+        .or_else(|| text("session"))
+        .or_else(|| text("sessionId"))
+        .map(|raw| raw.chars().take(120).collect::<String>())
+        .unwrap_or_default();
     let tokens = parse_tokens(&value);
     let at = value
         .get("at")
@@ -82,6 +92,7 @@ pub fn parse_line(line: &str) -> Result<AgentEvent, String> {
         status,
         at,
         tokens,
+        instance,
     })
 }
 
@@ -130,6 +141,81 @@ pub fn next_activity(previous: f64, last_event_at: i64, now: i64) -> f64 {
     (decayed + 1.0).min(ACTIVITY_CAP)
 }
 
+/// Finds the villager row an event belongs to.
+///
+/// A non-empty `instance` is an identity on its own, so two sessions of the
+/// same tool become two villagers. Events without an instance keep the legacy
+/// name-based behaviour. A legacy row (empty instance) is adopted by the first
+/// instance event that names the same agent, which preserves existing data
+/// when adapters start sending session ids.
+fn find_existing(
+    conn: &Connection,
+    account: &str,
+    event: &AgentEvent,
+) -> AppResult<Option<(i64, f64, i64, String)>> {
+    let instance = event.instance.trim();
+    let mut existing: Option<(i64, f64, i64, String)> = None;
+    if !instance.is_empty() {
+        existing = conn
+            .query_row(
+                "SELECT id, activity, last_event_at, status FROM villager_agents
+                 WHERE account_id = ?1 AND instance_key = ?2
+                 ORDER BY id LIMIT 1",
+                params![account, instance],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .ok();
+    }
+    if existing.is_some() {
+        return Ok(existing);
+    }
+
+    let legacy: Vec<(i64, f64, i64, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, activity, last_event_at, status FROM villager_agents
+             WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE
+               AND (instance_key = '' OR instance_key IS NULL)
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![account, event.agent], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    if instance.is_empty() {
+        if let Some(row) = legacy.into_iter().next() {
+            return Ok(Some(row));
+        }
+        // Older adapters that never sent an instance keep matching a single
+        // existing villager with the same name.
+        let all: Vec<(i64, f64, i64, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, activity, last_event_at, status FROM villager_agents
+                 WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE
+                 ORDER BY id",
+            )?;
+            let rows = stmt.query_map(params![account, event.agent], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        return Ok(if all.len() == 1 {
+            all.into_iter().next()
+        } else {
+            None
+        });
+    }
+    if legacy.len() == 1 {
+        let row = legacy.into_iter().next().unwrap();
+        conn.execute(
+            "UPDATE villager_agents SET instance_key = ?1 WHERE id = ?2",
+            params![instance, row.0],
+        )?;
+        existing = Some(row);
+    }
+    Ok(existing)
+}
+
 /// Applies one event. Returns `false` when the id was already applied.
 pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> AppResult<bool> {
     let seen: i64 = conn.query_row(
@@ -151,14 +237,18 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
             .ok(),
         None => None,
     };
-    let existing: Option<(i64, f64, i64, String)> = conn
-        .query_row(
-            "SELECT id, activity, last_event_at, status FROM villager_agents
-             WHERE account_id = ?1 AND name = ?2 COLLATE NOCASE",
-            params![account, event.agent],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .ok();
+    let existing = find_existing(conn, account, event)?;
+    if let Some((_, _, last, _)) = &existing {
+        // Events can arrive slightly out of order from parallel hooks. Older
+        // news must not overwrite a newer state or reset the activity clock.
+        if *last > 0 && event.at < *last {
+            conn.execute(
+                "INSERT OR IGNORE INTO agent_events_applied (id, applied_at) VALUES (?1, ?2)",
+                params![event.id, now],
+            )?;
+            return Ok(false);
+        }
+    }
     let activity = existing
         .as_ref()
         .map(|(_, previous, last, _)| next_activity(*previous, *last, now))
@@ -181,9 +271,9 @@ pub fn apply(conn: &Connection, account: &str, event: &AgentEvent, now: i64) -> 
         None => {
             conn.execute(
                 "INSERT INTO villager_agents
-                     (account_id, name, status, repository_id, created_at, last_seen_at, activity, last_event_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1.0, ?5)",
-                params![account, event.agent, event.status, repository_id, now],
+                     (account_id, name, status, repository_id, created_at, last_seen_at, activity, last_event_at, instance_key)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1.0, ?5, ?6)",
+                params![account, event.agent, event.status, repository_id, now, event.instance],
             )?;
             let agent_id = conn.last_insert_rowid();
             crate::agent_stats::record(conn, account, agent_id, &event.status, now, event.tokens)?;
@@ -276,6 +366,7 @@ mod tests {
             status: "working".to_string(),
             at,
             tokens: 0,
+            instance: String::new(),
         };
         assert!(apply(&conn, "1", &event("e1", 1_000), 1_000).unwrap());
         assert!(apply(&conn, "1", &event("e2", 1_600), 1_600).unwrap());
@@ -420,5 +511,86 @@ mod tests {
         assert_eq!(poll(&conn, "1", &dir, 200).unwrap(), 0);
         assert!(!dir.join(EVENT_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn instance_event(id: &str, instance: &str, status: &str, at: i64) -> AgentEvent {
+        AgentEvent {
+            id: id.to_string(),
+            agent: "Claude".to_string(),
+            repository: None,
+            status: status.to_string(),
+            at,
+            tokens: 0,
+            instance: instance.to_string(),
+        }
+    }
+
+    #[test]
+    fn same_named_sessions_become_separate_agents() {
+        let conn = conn();
+        apply(&conn, "1", &instance_event("e1", "s1", "working", 1_000), 1_000).unwrap();
+        apply(&conn, "1", &instance_event("e2", "s2", "resting", 1_001), 1_001).unwrap();
+        let rows: Vec<(String, String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT name, instance_key, status FROM villager_agents ORDER BY instance_key")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            rows,
+            vec![
+                ("Claude".to_string(), "s1".to_string(), "working".to_string()),
+                ("Claude".to_string(), "s2".to_string(), "resting".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_agent_is_adopted_by_the_first_instance() {
+        let conn = conn();
+        let legacy = parse_line(r#"{"id":"e1","agent":"Claude","status":"working","at":1000}"#).unwrap();
+        apply(&conn, "1", &legacy, 1_000).unwrap();
+        apply(&conn, "1", &instance_event("e2", "s1", "idle", 1_010), 1_010).unwrap();
+        let rows: Vec<(i64, String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT COUNT(*) OVER (), instance_key, status FROM villager_agents")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, 1);
+        assert_eq!(rows[0].1, "s1");
+        assert_eq!(rows[0].2, "idle");
+    }
+
+    #[test]
+    fn older_events_do_not_overwrite_newer_state() {
+        let conn = conn();
+        apply(&conn, "1", &instance_event("e2", "s1", "working", 2_000), 2_000).unwrap();
+        // An event that was written earlier but arrives late.
+        assert!(!apply(&conn, "1", &instance_event("e1", "s1", "idle", 1_000), 2_010).unwrap());
+        let (status, last): (String, i64) = conn
+            .query_row("SELECT status, last_event_at FROM villager_agents", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(status, "working");
+        assert_eq!(last, 2_000);
+    }
+
+    #[test]
+    fn instance_aliases_are_accepted() {
+        for field in ["instance", "session", "sessionId"] {
+            let line = format!(
+                r#"{{"id":"x","agent":"Claude","status":"working","{field}":"abc"}}"#
+            );
+            assert_eq!(parse_line(&line).unwrap().instance, "abc");
+        }
     }
 }

@@ -437,9 +437,11 @@ fn seed_agents(conn: &Connection, now: i64) -> AppResult<()> {
     let first = ids.first().copied();
     let second = ids.get(1).copied().or(first);
     conn.execute(
-        "INSERT INTO villager_agents (account_id, name, status, repository_id, created_at)
-         VALUES ('demo', 'Claude', 'working', ?1, ?3), ('demo', 'Codex', 'resting', ?2, ?3)",
-        params![first, second, now],
+        "INSERT INTO villager_agents
+             (account_id, name, status, repository_id, created_at, last_seen_at, activity, last_event_at, instance_key)
+         VALUES ('demo', 'Claude', 'working', ?1, ?3, ?3, 3.0, ?3, 'demo-claude'),
+                ('demo', 'Codex', 'resting', ?2, ?3, ?4, 1.0, ?4, 'demo-codex')",
+        params![first, second, now, now - 60],
     )?;
     let mut ids = conn.prepare("SELECT id FROM villager_agents ORDER BY id")?;
     let agent_ids: Vec<i64> = ids

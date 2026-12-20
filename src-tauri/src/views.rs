@@ -505,6 +505,9 @@ pub struct AgentView {
     /// Decayed event count: higher means the agent has been busy recently.
     pub activity: f64,
     pub last_event_at: i64,
+    /// Last time the adapter reported this session. The UI derives whether
+    /// the signal is live or disconnected from this timestamp.
+    pub last_seen_at: i64,
     /// artisan / scholar / explorer.
     pub job: String,
     pub xp: i64,
@@ -558,7 +561,7 @@ pub fn quests(conn: &Connection, account_id: &str, now: i64) -> AppResult<Vec<Qu
 pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, status, repository_id, activity, last_event_at, job, xp, level,
-                retired_at
+                retired_at, last_seen_at
          FROM villager_agents WHERE account_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map(params![account_id], |row| {
@@ -573,6 +576,7 @@ pub fn agents(conn: &Connection, account_id: &str) -> AppResult<Vec<AgentView>> 
             xp: row.get(7)?,
             level: row.get(8)?,
             retired_at: row.get(9)?,
+            last_seen_at: row.get(10)?,
             career: Vec::new(),
         })
     })?;

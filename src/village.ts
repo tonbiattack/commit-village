@@ -7,7 +7,7 @@ import { resolveScenery, sceneSignature } from './sceneSignature';
 import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season';
 import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
 import { unlockedLandmarks } from './landmarks';
-import { agentStatusColor } from './agents';
+import { agentLifeState, agentStatusColor } from './agents';
 import { villagerLook, type VillagerLook } from './appearance';
 import { houseMilestones, houseTier, houseWindowCount, type HouseTier } from './house';
 import {
@@ -62,6 +62,11 @@ interface RareSprite {
 interface AgentSprite {
   node: Container;
   homeX: number;
+  /** Standing spot in front of the house for working / resting. */
+  workX: number;
+  restX: number;
+  targetX: number;
+  groundY: number;
   baseY: number;
   phase: number;
   working: boolean;
@@ -80,6 +85,8 @@ interface AgentSprite {
 
 /** Villager name plates sit above the hats; bubbles float above the plate. */
 const AGENT_BUBBLE_LIFT = 54;
+/** More agents than this are aggregated rather than drawn individually. */
+const MAX_AGENT_SPRITES = 40;
 
 interface HouseEntry {
   building: Building;
@@ -2488,7 +2495,7 @@ export class VillageRenderer {
     this.drawAgents(width, height, baseY);
   }
 
-  /** Named agents stand near their house (or spread out when unassigned). */
+  /** Named agents walk between their house and the quay with their signal state. */
   private drawAgents(width: number, _height: number, baseY: number): void {
     if (!this.state) return;
     const agents = this.state.agents.filter((agent) => !agent.retiredAt);
@@ -2500,16 +2507,39 @@ export class VillageRenderer {
     for (const sprite of this.agents) sprite.node.destroy({ children: true });
     this.agents = [];
     if (agents.length === 0) return;
-    agents.forEach((agent: Agent, index: number) => {
+    // Beyond the cap the street would be wall-to-wall people; keep the first
+    // residents and say how many more are in the village.
+    const visible = agents.slice(0, MAX_AGENT_SPRITES);
+    const overflow = agents.length - visible.length;
+    const repoTotals = new Map<number, number>();
+    for (const agent of visible) {
+      if (agent.repositoryId == null) continue;
+      repoTotals.set(agent.repositoryId, (repoTotals.get(agent.repositoryId) ?? 0) + 1);
+    }
+    const repoServed = new Map<number, number>();
+    const nowSec = Date.now() / 1000;
+    visible.forEach((agent: Agent, index: number) => {
       const house = agent.repositoryId
         ? this.houses.find((entry) => entry.building.repositoryId === agent.repositoryId)
         : undefined;
+      const total = agent.repositoryId != null ? repoTotals.get(agent.repositoryId) ?? 1 : 1;
+      const slot = agent.repositoryId != null ? repoServed.get(agent.repositoryId) ?? 0 : index;
+      if (agent.repositoryId != null) repoServed.set(agent.repositoryId, slot + 1);
+      const spread = (slot - (total - 1) / 2) * Math.min(13, Math.max(8, (house?.width ?? 40) / 5));
       const homeX = house
-        ? house.x + (index % 2 === 0 ? -1 : 1) * Math.min(18, house.width * 0.28)
-        : ((index + 0.5) / agents.length) * Math.max(width - 120, 160) + 60;
+        ? Math.max(14, Math.min(width - 14, house.x + spread))
+        : ((index + 0.5) / visible.length) * Math.max(width - 120, 160) + 60;
+      const workX = house
+        ? Math.max(14, Math.min(width - 14, house.x + spread * 0.8))
+        : homeX;
+      const restX = house
+        ? Math.max(14, Math.min(width - 14, house.x + house.width * 0.52 + spread * 0.5))
+        : homeX;
+      const life = agentLifeState(agent, nowSec);
+      const working = life === 'working';
+      const resting = life === 'resting';
+      const targetX = working ? workX : resting ? restX : homeX;
       const node = new Container();
-      const working = agent.status === 'working';
-      const resting = agent.status === 'resting';
       const look = villagerLook({
         id: agent.id,
         name: agent.name,
@@ -2524,7 +2554,10 @@ export class VillageRenderer {
           fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
           fontSize: 13,
           fontWeight: '700',
-          fill: agentStatusColor(agent.status),
+          fill:
+            life === 'unknown' || life === 'disconnected'
+              ? 0x8d949e
+              : agentStatusColor(working ? 'working' : resting ? 'resting' : 'idle'),
           stroke: { color: 0x14170f, width: 2.5 },
         },
       });
@@ -2542,19 +2575,25 @@ export class VillageRenderer {
         if (this.suppressClick) return;
         this.greetAgent(agent.id);
       });
-      node.x = homeX;
-      node.y = baseY - (resting ? 1 : 4);
+      node.x = targetX;
+      node.alpha = life === 'unknown' || life === 'disconnected' ? 0.62 : 1;
+      const groundY = baseY;
+      node.y = groundY - (resting ? 1 : 4);
       this.villagerLayer.addChild(node);
       this.agents.push({
         node,
         homeX,
-        baseY: baseY - (resting ? 1 : 4),
+        workX,
+        restX,
+        targetX,
+        groundY,
+        baseY: groundY - (resting ? 1 : 4),
         phase: index * 1.7,
         working,
         resting,
         id: agent.id,
         status: agent.status,
-        mood: villagerMood(agent.status),
+        mood: villagerMood(working ? 'working' : resting ? 'resting' : 'idle'),
         activity: agent.activity ?? 0,
         level: agent.level,
         sparkTimer: 0.6 + Math.random() * 1.4,
@@ -2563,6 +2602,21 @@ export class VillageRenderer {
         bubbleLift: AGENT_BUBBLE_LIFT,
       });
     });
+    if (overflow > 0) {
+      const more = new Text({
+        text: `ほか ${overflow} 人`,
+        style: {
+          fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+          fontSize: 11,
+          fill: 0xd8d2c2,
+          stroke: { color: 0x14170f, width: 3 },
+        },
+      });
+      more.anchor.set(1, 1);
+      more.x = Math.min(width - 8, this.scrollX + this.sceneWidth - 8);
+      more.y = baseY - 34;
+      this.villagerLayer.addChild(more);
+    }
   }
 
   /**
@@ -3120,24 +3174,44 @@ export class VillageRenderer {
       if (this.boat) this.boat.y = this.boatBaseY + Math.sin(this.elapsed * 0.9) * 1.1;
       const liveAgents = this.liveAgents;
       const fxAllowed = effectsAllowed(this.agents.length, this.lowPower, this.animations);
+      const nowSec = Date.now() / 1000;
       for (const agent of this.agents) {
         const live = liveAgents.get(agent.id);
         if (live) {
           const completed = completionBurst(agent.status, live.status);
           if (fxAllowed && completed) this.spawnAgentBurst(agent);
           agent.status = live.status;
-          agent.mood = villagerMood(live.status);
           agent.activity = live.activity ?? agent.activity;
-          agent.working = agent.mood === "work";
-          agent.resting = agent.mood === "rest";
-          if (agent.laptop) agent.laptop.visible = agent.working;
           if (completed && this.chatterEnabled && Math.random() < 0.45) {
             this.say(agent, completionLine(live.job));
           }
         }
+        const life = live ? agentLifeState(live, nowSec) : 'unknown';
+        const working = life === 'working';
+        const resting = life === 'resting';
+        agent.working = working;
+        agent.resting = resting;
+        agent.mood = villagerMood(working ? 'working' : resting ? 'resting' : 'idle');
+        agent.targetX = working ? agent.workX : resting ? agent.restX : agent.homeX;
+        agent.node.alpha = life === 'unknown' || life === 'disconnected' ? 0.62 : 1;
+        if (agent.laptop) agent.laptop.visible = working;
+        // Walk toward the current activity spot without mirroring the name label.
+        const delta = agent.targetX - agent.node.x;
+        const step = Math.min(Math.abs(delta), 34 * (deltaMs / 1000));
+        if (step > 0.01) {
+          agent.node.x += Math.sign(delta) * step;
+        } else {
+          agent.node.x = agent.targetX;
+        }
+        const walking = Math.abs(delta) > 1;
+        agent.baseY = agent.groundY - (resting ? 1 : 4);
         const bob = agent.resting ? 0.25 : agent.working ? 0.8 : 0.4;
         const talking = (this.talkUntil.get(agent.id) ?? 0) > this.elapsed;
-        const hop = talking ? Math.abs(Math.sin(this.elapsed * 8 + agent.phase)) * 1.1 : 0;
+        const hop = talking
+          ? Math.abs(Math.sin(this.elapsed * 8 + agent.phase)) * 1.1
+          : walking
+            ? Math.abs(Math.sin(this.elapsed * 9 + agent.phase)) * 0.9
+            : 0;
         agent.node.y = agent.baseY + Math.sin(this.elapsed * (agent.working ? 6 : 2) + agent.phase) * bob - hop;
         if (!fxAllowed) continue;
         const sparkEvery = sparkInterval(agent.mood, agent.activity);
