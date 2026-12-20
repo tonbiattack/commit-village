@@ -37,7 +37,7 @@ mod views;
 mod villagers;
 mod villages;
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 use commands::AppState;
 
@@ -63,6 +63,9 @@ pub fn run() {
             }
             // One backup per day; cheap when today's file already exists.
             let _ = backup::run(&conn, &data_dir, now_ts(), false);
+            let start_hidden = settings::Settings::load(&conn)
+                .map(|loaded| loaded.bool("start_hidden"))
+                .unwrap_or(false);
             app.manage(AppState::new(conn, data_dir.clone()));
             let _ = commands::apply_window_preferences(&handle);
 
@@ -70,11 +73,13 @@ pub fn run() {
             // `show_window` once the first frame is painted, and this fallback
             // covers the case where the webview fails to boot.
             let _ = commands::position_window(&handle);
-            if let Some(window) = app.get_webview_window("main") {
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                    let _ = window.show();
-                });
+            if !start_hidden {
+                if let Some(window) = app.get_webview_window("main") {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        let _ = window.show();
+                    });
+                }
             }
 
             tray::build(app)?;
@@ -85,6 +90,7 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
+                let _ = window.app_handle().emit("window-visibility", false);
             }
             WindowEvent::Moved(_) => {
                 commands::remember_window_position(window.app_handle());

@@ -48,6 +48,9 @@ impl Settings {
         "sound",
         "production_enabled",
         "window_height",
+        "window_width",
+        "appreciation",
+        "start_hidden",
         "window_x",
         "window_y",
         "balance_preset",
@@ -78,6 +81,7 @@ impl Settings {
             "max_repos_per_run" => clamp_int(value, 1, 200)?.to_string(),
             "max_pr_commits" => clamp_int(value, 0, 50)?.to_string(),
             "window_height" => clamp_int(value, 160, 760)?.to_string(),
+            "window_width" => clamp_int(value, 560, 2400)?.to_string(),
             "notification_preset" => match value {
                 "aggregate" | "important" | "off" => value.to_string(),
                 _ => return Ok(false),
@@ -105,7 +109,8 @@ impl Settings {
             "include_branches" | "click_through" | "always_on_top" | "animations" | "low_power"
             | "mask_private" | "demo_mode" | "onboarding_done" | "sound" | "production_enabled"
             | "notify_daily_bonus" | "notify_level_up" | "notify_quest_ready"
-            | "backup_enabled" | "public_show_name" | "token_effects" | "chatter" => {
+            | "backup_enabled" | "public_show_name" | "token_effects" | "chatter"
+            | "appreciation" | "start_hidden" => {
                 if matches!(value, "true" | "false") {
                     value.to_string()
                 } else {
@@ -165,5 +170,25 @@ mod tests {
         assert!(!Settings::apply(&conn, "chatter", "loud").unwrap());
         let s = Settings::load(&conn).unwrap();
         assert!(!s.bool("chatter"));
+    }
+
+    #[test]
+    fn appreciation_defaults_on_and_window_width_is_clamped() {
+        let conn = db::open_memory().unwrap();
+        let s = Settings::load(&conn).unwrap();
+        assert!(s.bool("appreciation"));
+        assert!(!s.bool("start_hidden"));
+        assert_eq!(s.i64("window_width"), 1200);
+        assert!(crate::views::public_settings(&s).appreciation);
+        assert_eq!(crate::views::public_settings(&s).window_width, 1200);
+
+        assert!(Settings::apply(&conn, "window_width", "100").unwrap());
+        assert!(Settings::apply(&conn, "appreciation", "false").unwrap());
+        assert!(Settings::apply(&conn, "start_hidden", "true").unwrap());
+        let s = Settings::load(&conn).unwrap();
+        assert_eq!(s.i64("window_width"), 560);
+        assert!(!s.bool("appreciation"));
+        assert!(s.bool("start_hidden"));
+        assert!(!crate::views::public_settings(&s).appreciation);
     }
 }

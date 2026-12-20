@@ -1251,13 +1251,18 @@ pub fn set_panel_open(app: AppHandle, open: bool) -> AppResult<()> {
     let state = app.state::<AppState>();
     state.panel_open.store(open, Ordering::SeqCst);
     let window = main_window(&app)?;
-    let conn = lock(&state.db);
-    let strip = panel::clamp_strip_height(Settings::load(&conn)?.i64("window_height") as f64);
-    drop(conn);
+    let (strip, width) = {
+        let conn = lock(&state.db);
+        let settings = Settings::load(&conn)?;
+        (
+            panel::clamp_strip_height(settings.i64("window_height") as f64),
+            panel::clamp_strip_width(settings.i64("window_width") as f64),
+        )
+    };
     if open {
-        panel::open_panel(&window, strip)?;
+        panel::open_panel(&window, strip, width)?;
     } else {
-        panel::close_panel(&window, strip)?;
+        panel::close_panel(&window, strip, width)?;
     }
     Ok(())
 }
@@ -1271,8 +1276,12 @@ pub fn set_window_height(app: AppHandle, height: i64) -> AppResult<()> {
         db::set_setting(&conn, "window_height", &(height as i64).to_string())?;
     }
     if !state.panel_open.load(Ordering::SeqCst) {
+        let width = {
+            let conn = lock(&state.db);
+            panel::clamp_strip_width(Settings::load(&conn)?.i64("window_width") as f64)
+        };
         let window = main_window(&app)?;
-        panel::resize_anchored(&window, height)?;
+        panel::resize_anchored(&window, height, width)?;
     }
     notify(&app);
     Ok(())
@@ -1327,9 +1336,18 @@ pub fn update_settings(app: AppHandle, patch: Value) -> AppResult<VillageState> 
                 if !applied {
                     return Err(AppError::msg(format!("変更できない設定です: {key}")));
                 }
-                if key == "window_height" && !state.panel_open.load(Ordering::SeqCst) {
-                    let height = text.parse::<f64>().unwrap_or(panel::DEFAULT_STRIP_HEIGHT);
-                    panel::resize_anchored(&main_window(&app)?, height)?;
+                if (key == "window_height" || key == "window_width")
+                    && !state.panel_open.load(Ordering::SeqCst)
+                {
+                    let (height, width) = {
+                        let conn = lock(&state.db);
+                        let settings = Settings::load(&conn)?;
+                        (
+                            panel::clamp_strip_height(settings.i64("window_height") as f64),
+                            panel::clamp_strip_width(settings.i64("window_width") as f64),
+                        )
+                    };
+                    panel::resize_anchored(&main_window(&app)?, height, width)?;
                 }
                 if key == "balance_preset" {
                     let conn = lock(&state.db);
@@ -1841,7 +1859,7 @@ pub fn show_window(app: AppHandle) -> AppResult<()> {
 /// paint already sits on the taskbar edge instead of a default screen corner.
 pub fn position_window(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let (strip, panel_open, saved) = {
+    let (strip, width, panel_open, saved) = {
         let conn = lock(&state.db);
         let settings = Settings::load(&conn)?;
         let saved = match (
@@ -1853,6 +1871,7 @@ pub fn position_window(app: &AppHandle) -> AppResult<()> {
         };
         (
             panel::clamp_strip_height(settings.i64("window_height") as f64),
+            panel::clamp_strip_width(settings.i64("window_width") as f64),
             state.panel_open.load(Ordering::SeqCst),
             saved,
         )
@@ -1867,11 +1886,11 @@ pub fn position_window(app: &AppHandle) -> AppResult<()> {
     // opened it before the window was shown). Sizing back to the bare strip
     // here would push the panel off-screen, so match the current state.
     if let Some((x, y)) = saved {
-        panel::place_at(&window, x, y, height)?;
+        panel::place_at(&window, x, y, height, width)?;
     } else if panel_open {
-        panel::open_panel(&window, strip)?;
+        panel::open_panel(&window, strip, width)?;
     } else {
-        panel::place_bottom(&window, strip)?;
+        panel::place_bottom(&window, strip, width)?;
     }
     Ok(())
 }

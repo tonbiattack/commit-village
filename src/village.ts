@@ -359,6 +359,8 @@ export class VillageRenderer {
   private animations = true;
   private lowPower = false;
   private clickThrough = false;
+  private appreciation = true;
+  private suspended = false;
   private elapsed = 0;
   private hovered: Building | null = null;
   private seasonalSprite: Container | null = null;
@@ -490,6 +492,7 @@ export class VillageRenderer {
     this.animations = state.settings.animations;
     this.lowPower = state.settings.lowPower;
     this.clickThrough = state.settings.clickThrough;
+    this.appreciation = state.settings.appreciation;
     this.chatterEnabled = state.settings.chatter !== false;
     if (!this.chatterEnabled || !this.animations) {
       this.clearBubbles();
@@ -1633,6 +1636,7 @@ export class VillageRenderer {
     });
     label.anchor.set(0.5, 1);
     label.y = -18;
+    label.visible = !this.appreciation;
     node.addChild(label);
     node.x = this.sceneWidth - 148;
     node.y = Math.round(this.sceneHeight * 0.5) + 2;
@@ -1720,6 +1724,7 @@ export class VillageRenderer {
     });
     label.anchor.set(0.5);
     label.position.set(x, baseY + 10);
+    label.visible = !this.appreciation;
     layer.addChild(label);
   }
 
@@ -2346,6 +2351,7 @@ export class VillageRenderer {
     label.anchor.set(0.5);
     label.y = top + height / 2 - (open ? 8 : 0);
     label.alpha = open ? 0.85 : 0.45;
+    label.visible = !this.appreciation;
     node.addChild(g, label);
     node.x = x;
     this.fogLayer.addChild(node);
@@ -2563,10 +2569,12 @@ export class VillageRenderer {
       });
       label.anchor.set(0.5, 1);
       label.y = -27;
+      label.visible = !this.appreciation;
       const plate = new Graphics();
       plate
         .roundRect(-label.width / 2 - 6, label.y - label.height - 3, label.width + 12, label.height + 5, 5)
         .fill({ color: 0x14170f, alpha: 0.62 });
+      plate.visible = !this.appreciation;
       node.addChild(plate, label);
       node.eventMode = 'static';
       node.cursor = 'pointer';
@@ -2613,6 +2621,7 @@ export class VillageRenderer {
         },
       });
       more.anchor.set(1, 1);
+      more.visible = !this.appreciation;
       more.x = Math.min(width - 8, this.scrollX + this.sceneWidth - 8);
       more.y = baseY - 34;
       this.villagerLayer.addChild(more);
@@ -2884,12 +2893,14 @@ export class VillageRenderer {
       g.circle(0, by, 3.2).fill(0xfff0b8, 0.95);
     }
 
-    // level pips
-    const pips = Math.min(level, 10);
-    for (let i = 0; i < pips; i += 1) {
-      g.rect(left + 3 + i * 4, -3, 2.4, 2.4).fill(0xf0d27a, 0.9);
+    // level pips and name plate stay out of the way in appreciation mode
+    if (!this.appreciation) {
+      const pips = Math.min(level, 10);
+      for (let i = 0; i < pips; i += 1) {
+        g.rect(left + 3 + i * 4, -3, 2.4, 2.4).fill(0xf0d27a, 0.9);
+      }
+      g.roundRect(-17, 25, 34, 14, 6).fill(0x14170f, 0.62);
     }
-    g.roundRect(-17, 25, 34, 14, 6).fill(0x14170f, 0.62);
 
     node.addChild(g);
 
@@ -2905,10 +2916,12 @@ export class VillageRenderer {
     });
     label.anchor.set(0.5, 0);
     label.y = 6;
+    label.visible = !this.appreciation;
     const namePlate = new Graphics();
     namePlate
       .roundRect(-label.width / 2 - 6, label.y - 2, label.width + 12, label.height + 4, 5)
       .fill({ color: 0x14170f, alpha: 0.55 });
+    namePlate.visible = !this.appreciation;
     node.addChild(namePlate, label);
 
     const tierColor: Record<HouseTier, number> = { 1: 0xd8cbb2, 2: 0xe0b34c, 3: 0x9fd8ff, 4: 0xffd66b };
@@ -2924,6 +2937,7 @@ export class VillageRenderer {
     });
     levelText.anchor.set(0.5, 0);
     levelText.y = 27;
+    levelText.visible = !this.appreciation;
     node.addChild(levelText);
     return node;
   }
@@ -3008,10 +3022,12 @@ export class VillageRenderer {
     });
     label.anchor.set(0.5, 0);
     label.y = 3;
+    label.visible = !this.appreciation;
     const plate = new Graphics();
     plate
       .roundRect(-label.width / 2 - 5, 1, label.width + 10, label.height + 4, 4)
       .fill({ color: 0x14170f, alpha: 0.6 });
+    plate.visible = !this.appreciation;
     node.addChild(plate, label);
     const x = 24 + Math.random() * Math.max(40, this.sceneWidth - 48);
     node.x = x;
@@ -3102,6 +3118,7 @@ export class VillageRenderer {
     });
     label.anchor.set(0.5);
     label.y = -46;
+    label.visible = !this.appreciation;
     node.addChild(label);
 
     const x = (this.plotXs[0] ?? 40) + 92;
@@ -3287,9 +3304,15 @@ export class VillageRenderer {
     }
   }
 
+  /** Stops simulation while the window is hidden or tucked away in the tray. */
+  setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    this.applyTickerState();
+  }
+
   private applyTickerState(): void {
     if (!this.app) return;
-    const visible = !document.hidden;
+    const visible = !document.hidden && !this.suspended;
     if (visible && (this.animations || this.lowPower)) {
       this.app.ticker.start();
       this.app.ticker.maxFPS = this.lowPower ? 15 : 30;

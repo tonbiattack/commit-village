@@ -16,7 +16,7 @@
         "title": "Commit Village",
         "width": 1200,
         "height": 220,
-        "minWidth": 720,
+        "minWidth": 560,
         "minHeight": 160,
         "maxHeight": 760,
         "resizable": true,

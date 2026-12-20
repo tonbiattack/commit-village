@@ -43,6 +43,7 @@ pub fn build(app: &tauri::App) -> tauri::Result<TrayIcon> {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
+                let _ = app.emit("window-visibility", false);
             }
             "sync" => {
                 let handle = app.clone();
@@ -74,6 +75,7 @@ pub fn build(app: &tauri::App) -> tauri::Result<TrayIcon> {
                     let _ = window.show();
                     let _ = window.unminimize();
                     let _ = window.set_focus();
+                    let _ = app.emit("window-visibility", true);
                     // The frontend opens the activity panel instead of toggling
                     // the window, so a left click always leads somewhere useful.
                     let _ = app.emit("open-panel", ());
@@ -93,5 +95,6 @@ fn reveal(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        let _ = app.emit("window-visibility", true);
     }
 }

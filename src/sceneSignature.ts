@@ -72,5 +72,6 @@ export function sceneSignature(state: VillageState, scenery: ResolvedScenery): s
     state.seasonal?.items.map((item) => item.id) ?? [],
     state.specialization,
     state.totals.commitsSeen,
+    state.settings.appreciation,
   ]);
 }
