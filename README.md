@@ -13,9 +13,10 @@ GitHub のコミットで小さな村が育つ、Windows デスクトップ常�
 
 > このアプリの考え方や設計の背景は [docs/CONCEPT.md](docs/CONCEPT.md) にまとめています。
 > 配布方法（Steam か GitHub Releases か）の検討は [docs/STEAM.md](docs/STEAM.md) にまとめています。
+> 画風と構図の設計記録は [docs/art-direction.md](docs/art-direction.md) にまとめています。
 > 初めて触る場合は、こちらから読むと全体像がつかめます。
 
-![村のストリップ](docs/screenshots/strip.png)
+![村のストリップ](docs/screenshots/village-art/town-day.png)
 
 ## これは何か
 
