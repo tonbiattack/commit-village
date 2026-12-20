@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Commit Village — Prototype B: Night Waterfront</title>
+    <style>
+      html, body { margin: 0; background: #14161c; color: #d8d2c4; font: 14px system-ui, sans-serif; }
+      #wrap { width: 1200px; margin: 24px auto; }
+      canvas { display: block; width: 1200px; height: 220px; image-rendering: pixelated; border: 1px solid #2b2f3a; }
+      p { margin: 10px 0; opacity: .75; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <canvas id="scene" width="1200" height="220"></canvas>
+      <p>案B: 夜の水辺の街。尾根に連なる屋根、時計塔、橋の灯りと水面の映り込み。</p>
+    </div>
+    <script>
+      const canvas = document.getElementById('scene')
+      const ctx = canvas.getContext('2d')
+      ctx.imageSmoothingEnabled = false
+      const W = 600, H = 110
+      ctx.scale(2, 2)
+      const P = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)) }
+      let seed = 77123
+      const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+      const pick = (arr) => arr[Math.floor(rnd() * arr.length)]
+
+      const mix = (a, b, t) => {
+        const ah = parseInt(a.slice(1), 16), bh = parseInt(b.slice(1), 16)
+        const ar = (ah >> 16) & 255, ag = (ah >> 8) & 255, ab = ah & 255
+        const br = (bh >> 16) & 255, bg = (bh >> 8) & 255, bb = bh & 255
+        const c = (x, y) => Math.round(x + (y - x) * t)
+        return `rgb(${c(ar, br)},${c(ag, bg)},${c(ab, bb)})`
+      }
+      const glow = (x, y, r, color, alpha) => {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+        g.addColorStop(0, color.replace('ALPHA', alpha))
+        g.addColorStop(1, color.replace('ALPHA', '0'))
+        ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2)
+      }
+
+      // ---------- night sky ----------
+      const sky = ['#060c1c', '#080f22', '#0a132a', '#0c1730', '#101d3a', '#142443', '#182b4c', '#1d3356', '#223a5e', '#294266', '#304a6d', '#3a5273']
+      for (let i = 0; i < sky.length; i++) P(0, i * 4.2, W, 4.3, sky[i])
+      for (let i = 0; i < 110; i++) {
+        const x = Math.floor(rnd() * W), y = Math.floor(rnd() * 42)
+        const c = rnd() < 0.15 ? '#fff4d8' : rnd() < 0.5 ? '#bfd0ee' : '#7f93bd'
+        P(x, y, 1, 1, c)
+        if (rnd() < 0.07) { P(x - 1, y, 3, 1, 'rgba(190,210,255,0.45)'); P(x, y - 1, 1, 3, 'rgba(190,210,255,0.45)') }
+      }
+      // moon
+      glow(492, 18, 34, 'rgba(190,215,255,ALPHA)', 0.16)
+      ctx.fillStyle = '#f3e7c4'; ctx.beginPath(); ctx.arc(492, 18, 8, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#0a132a'; ctx.beginPath(); ctx.arc(496, 15.5, 7, 0, Math.PI * 2); ctx.fill()
+      // cloud wisps
+      const cloud = (x, y, w, col) => {
+        P(x, y, w, 2, col); P(x + w * 0.15, y - 1.5, w * 0.5, 1.5, col); P(x + w * 0.5, y - 3, w * 0.3, 1.5, col)
+        P(x + w * 0.65, y + 2, w * 0.4, 1.5, col)
+      }
+      cloud(40, 24, 90, 'rgba(40,56,92,0.55)'); cloud(180, 36, 120, 'rgba(48,64,100,0.5)')
+      cloud(360, 32, 80, 'rgba(40,56,92,0.45)'); cloud(520, 40, 90, 'rgba(50,64,96,0.4)')
+
+      // ---------- distant hills ----------
+      const ridge = (baseY, amp, color, step, offset, freq) => {
+        for (let x = 0; x < W; x += step) {
+          const n = Math.sin((x + offset) * freq) * amp + Math.sin((x + offset) * freq * 2.3) * amp * 0.35
+          const h = Math.max(2, Math.round((amp + n) / step) * step)
+          P(x, baseY - h, step, h + 40, color)
+        }
+      }
+      ridge(68, 17, '#141d34', 3, 20, 0.012)
+      ridge(74, 12, '#0f172b', 2, 160, 0.021)
+
+      // ---------- town on the slope ----------
+      const FAR_W = ['#1c2540', '#202a47', '#18223a', '#232b49', '#1a2138']
+      const MID_W = ['#2d3149', '#363349', '#28324a', '#3b3549', '#263046']
+      const ROOFS = ['#141b2f', '#1a2037', '#232038', '#101829', '#2a2338', '#1d243c']
+      const LIGHTS = ['#ffca70', '#ffd990', '#ffb85c', '#ffe2a8']
+
+      function windowGlow(x, y, w, h, alpha) {
+        P(x, y, w, h, pick(LIGHTS))
+        glow(x + w / 2, y + h / 2, 9, `rgba(255,190,100,ALPHA)`, alpha)
+      }
+
+      function house(x, base, w, h, opt) {
+        const roof = opt.roof, wall = opt.wall
+        const darkRoof = mix(roof, '#050912', 0.4)
+        const darkWall = mix(wall, '#050912', 0.35)
+        // chimney
+        if (opt.chimney) {
+          const chx = x + w * (opt.chimney === 'left' ? 0.2 : 0.68)
+          P(chx, base - h - 12, 3, 10, '#1a1e2e'); P(chx - 1, base - h - 13, 5, 2, '#11151f')
+        }
+        // wall
+        P(x, base - h, w, h, wall)
+        P(x, base - h, w, 1, mix(wall, '#ffffff', 0.12))
+        P(x + w - 3, base - h, 3, h, darkWall)
+        P(x, base - 1, w, 1, darkWall)
+        // roof
+        P(x - 2, base - h - 1, w + 4, 2, darkRoof)
+        P(x, base - h - 4, w, 3, roof)
+        P(x + 2, base - h - 7, w - 4, 3, roof)
+        P(x + 4, base - h - 10, w - 8, 3, mix(roof, '#6d86b5', 0.18))
+        for (let i = 0; i < w; i += 3) P(x + 1 + i, base - h - 3, 1, 1, darkRoof)
+        if (opt.snow) { P(x + 2, base - h - 8, w - 4, 1, 'rgba(170,195,235,0.55)'); P(x + 4, base - h - 11, w - 8, 1, 'rgba(190,210,245,0.6)') }
+        if (opt.style === 'spire') {
+          const tx = x + w * 0.6
+          P(tx, base - h - 19, 8, 15, wall)
+          P(tx - 1, base - h - 20, 10, 2, darkRoof)
+          P(tx + 1, base - h - 26, 6, 6, roof); P(tx + 2, base - h - 30, 4, 4, roof); P(tx + 3, base - h - 33, 2, 3, mix(roof, '#6d86b5', 0.2))
+          P(tx + 5, base - h - 35, 1, 3, darkRoof)
+          if (opt.litTower) windowGlow(tx + 2, base - h - 16, 3, 4, 0.5)
+        }
+        if (opt.style === 'dome') {
+          const tx = x + w * 0.5
+          P(tx - 7, base - h - 14, 14, 5, wall)
+          P(tx - 6, base - h - 17, 12, 3, roof); P(tx - 4, base - h - 19, 8, 2, roof); P(tx - 2, base - h - 20, 4, 1, mix(roof, '#6d86b5', 0.2))
+          P(tx - 1, base - h - 23, 2, 3, darkRoof)
+        }
+        // windows
+        const cols = Math.max(2, Math.floor(w / 10))
+        const rows = opt.floors || 2
+        const floorH = Math.max(7, h / rows)
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (r === 0 && c === Math.floor(cols / 2) && opt.door !== 'none') continue
+            const wx = x + 4 + ((w - 8) * (c + 0.5)) / cols
+            const wy = base - h + 4 + r * floorH
+            if (wy + 3 > base - 2) continue
+            if (rnd() < (opt.lit ?? 0.45)) windowGlow(wx, wy, 3, 4, 0.32)
+            else P(wx, wy, 3, 4, '#0c1322')
+          }
+        }
+        // door
+        if (opt.door !== 'none') {
+          const dx = opt.door === 'left' ? x + 3 : opt.door === 'right' ? x + w - 7 : x + w / 2 - 2
+          const dh = Math.min(8, Math.max(5, floorH - 2))
+          P(dx - 1, base - dh - 1, 6, dh + 1, '#0f131f')
+          P(dx, base - dh, 4, dh, '#080d19')
+          if (rnd() < 0.5) P(dx + 1, base - dh - 1, 2, 1, '#ffca70')
+        }
+      }
+
+      const farRow = [
+        { x: -4, w: 34, h: 12 }, { x: 36, w: 28, h: 15 }, { x: 70, w: 36, h: 13 }, { x: 112, w: 30, h: 17 },
+        { x: 148, w: 38, h: 14, style: 'dome' }, { x: 192, w: 26, h: 16 }, { x: 224, w: 34, h: 13 },
+        { x: 266, w: 30, h: 19 }, { x: 302, w: 36, h: 15 }, { x: 344, w: 28, h: 13 }, { x: 378, w: 34, h: 18, style: 'spire' },
+        { x: 418, w: 30, h: 13 }, { x: 454, w: 38, h: 15 }, { x: 498, w: 28, h: 14 }, { x: 532, w: 36, h: 17, style: 'dome' }, { x: 574, w: 32, h: 13 },
+      ]
+      for (const f of farRow) {
+        house(f.x, 63, f.w, f.h, { roof: pick(ROOFS), wall: pick(FAR_W), style: f.style, floors: 2, door: 'none', lit: 0.22, chimney: rnd() < 0.5 ? 'right' : undefined, snow: rnd() < 0.3 })
+      }
+      // haze over far row
+      P(0, 44, W, 20, 'rgba(18,30,58,0.35)')
+
+      // ---------- mid row with clock tower ----------
+      const midRow = [
+        { x: 4, w: 42, h: 18, floors: 2, chimney: 'left', lit: 0.55, door: 'left' },
+        { x: 54, w: 34, h: 14, floors: 2, chimney: 'right', lit: 0.4 },
+        { x: 96, w: 46, h: 20, floors: 3, chimney: 'left', lit: 0.6, door: 'left', style: 'spire' },
+        { x: 150, w: 38, h: 16, floors: 2, chimney: 'right', lit: 0.45 },
+        { x: 196, w: 44, h: 19, floors: 2, chimney: 'left', lit: 0.55, door: 'left', style: 'dome' },
+        { x: 372, w: 40, h: 17, floors: 2, chimney: 'right', lit: 0.5 },
+        { x: 420, w: 46, h: 21, floors: 3, chimney: 'left', lit: 0.6, door: 'left', style: 'spire' },
+        { x: 474, w: 36, h: 15, floors: 2, chimney: 'right', lit: 0.4 },
+        { x: 518, w: 44, h: 19, floors: 2, chimney: 'left', lit: 0.55, door: 'left' },
+        { x: 570, w: 40, h: 16, floors: 2, chimney: 'right', lit: 0.45 },
+      ]
+      for (const m of midRow) {
+        house(m.x, 80, m.w, m.h, { roof: pick(ROOFS), wall: pick(MID_W), style: m.style, floors: m.floors, chimney: m.chimney, lit: m.lit, door: m.door, snow: rnd() < 0.5 })
+      }
+      // clock tower (town landmark) at center
+      {
+        const tx = 282, base = 80
+        P(tx, base - 44, 16, 44, '#33344c')
+        P(tx + 12, base - 44, 4, 44, '#1e2035')
+        P(tx - 2, base - 46, 20, 3, '#1a1d33')
+        P(tx - 1, base - 50, 18, 5, '#45425c')
+        P(tx + 1, base - 55, 14, 5, '#3b3b55')
+        P(tx + 3, base - 59, 10, 4, '#33344c')
+        P(tx + 5, base - 63, 6, 4, '#2c2d45')
+        P(tx + 7, base - 66, 2, 3, '#252740')
+        // clock face
+        P(tx + 3, base - 46, 10, 10, '#1c1e33')
+        P(tx + 4, base - 45, 8, 8, '#f0d89a')
+        P(tx + 7, base - 45, 1, 5, '#3a2f24'); P(tx + 8, base - 41, 3, 1, '#3a2f24')
+        glow(tx + 8, base - 41, 22, 'rgba(255,210,130,ALPHA)', 0.3)
+        // lit belfry window
+        P(tx + 6, base - 56, 4, 5, '#ffd27e')
+        // base arch entrance
+        P(tx + 5, base - 9, 6, 9, '#0d1220'); P(tx + 6, base - 10, 4, 2, '#0d1220')
+        glow(tx + 8, base - 5, 12, 'rgba(255,190,100,ALPHA)', 0.25)
+      }
+
+      // street / ground on hillside
+      P(0, 80, W, 16, '#0e1626')
+      P(0, 80, W, 2, '#1c2740')
+      for (let x = 0; x < W; x += 12) P(x, 82, 8, 1, 'rgba(40,54,82,0.55)')
+      // lamps along the waterfront promenade
+      const lamp = (x, base, h) => {
+        P(x, base - h, 1, h, '#0a0e18')
+        P(x - 1, base - h - 3, 3, 3, '#ffcf7a')
+        P(x - 2, base - h - 4, 5, 1, '#0a0e18')
+        glow(x, base - h - 1.5, 14, 'rgba(255,190,100,ALPHA)', 0.42)
+      }
+      // near row buildings flanking the promenade
+      const nearRow = [
+        { x: -6, w: 58, h: 22, style: 'gable', floors: 2, chimney: 'left', lit: 0.65, door: 'left' },
+        { x: 62, w: 46, h: 19, style: 'spire', floors: 2, chimney: 'right', lit: 0.6 },
+        { x: 456, w: 50, h: 23, style: 'dome', floors: 2, chimney: 'left', lit: 0.65, door: 'left' },
+        { x: 516, w: 44, h: 18, style: 'gable', floors: 2, chimney: 'right', lit: 0.55 },
+        { x: 566, w: 48, h: 21, style: 'spire', floors: 2, chimney: 'left', lit: 0.6 },
+      ]
+      for (const n of nearRow) {
+        house(n.x, 92, n.w, n.h, { roof: pick(ROOFS), wall: pick(['#2b2e45', '#38324a', '#283149', '#3a3347']), style: n.style, floors: n.floors, chimney: n.chimney, lit: n.lit, door: n.door, snow: false })
+      }
+      // a few windows reflecting later on water
+      const bridgeLeft = 140, bridgeRight = 380
+      // embankment wall
+      P(0, 92, W, 5, '#262b3c')
+      P(0, 92, W, 1, '#3b4258')
+      P(0, 96, W, 1, '#141a29')
+      for (let x = 0; x < W; x += 7) {
+        P(x, 93, 1, 3, 'rgba(15,19,30,0.5)')
+        if (rnd() < 0.25) P(x + 2, 94, 2, 1, 'rgba(80,92,120,0.4)')
+      }
+      // promenade lamps
+      for (const x of [84, 106, 126, 402, 430, 448, 494]) lamp(x, 92, 12)
+      // villagers walking (tiny silhouettes)
+      const person = (x, base) => {
+        P(x, base - 7, 3, 4, '#0b1120'); P(x + 1, base - 9, 2, 2, '#0b1120')
+        P(x, base - 3, 1, 3, '#0b1120'); P(x + 2, base - 3, 1, 3, '#0b1120')
+      }
+      person(92, 92); person(118, 92); person(414, 92); person(440, 92); person(470, 92)
+
+      // ---------- water ----------
+      P(0, 97, W, 13, '#081426')
+      const waterBands = ['#0a1a30', '#0b1d36', '#0d223d', '#0a1930', '#071226']
+      for (let y = 98; y < 110; y += 3) {
+        P(0, y, W, 1.4, waterBands[Math.floor(rnd() * waterBands.length)])
+      }
+      // ripples
+      for (let i = 0; i < 90; i++) {
+        const x = rnd() * W, y = 98 + rnd() * 11
+        P(x, y, 2 + rnd() * 5, 1, rnd() < 0.3 ? 'rgba(120,150,190,0.25)' : 'rgba(50,80,120,0.35)')
+      }
+      // moon glitter path
+      for (let i = 0; i < 18; i++) {
+        const y = 98 + i * 0.65
+        P(488 - i * 0.9 + rnd() * 3, y, 4 - i * 0.1, 1, `rgba(220,220,190,${0.5 - i * 0.02})`)
+      }
+      // reflections of warm lights
+      for (const [x, y0, len] of [[84, 98, 8], [106, 98, 9], [126, 98, 7], [316, 98, 10], [402, 98, 8], [430, 98, 9], [448, 98, 7], [494, 98, 8], [90, 98, 6], [470, 98, 5], [500, 98, 6]]) {
+        for (let k = 0; k < len; k += 1.6) {
+          const ww = 3 + Math.sin(k * 1.7 + x) * 1.6
+          P(x - ww / 2 + Math.sin(k * 2.1 + x) * 1.4, y0 + k, ww, 1, `rgba(255,190,105,${0.42 - k * 0.035})`)
+        }
+      }
+      // reflected tower lights
+      for (const [x, y0] of [[294, 98], [426, 98], [112, 98]]) {
+        for (let k = 0; k < 11; k += 1.4) P(x + Math.sin(k * 1.3) * 1.8, y0 + k, 2.4 - k * 0.08, 1, `rgba(255,203,120,${0.36 - k * 0.025})`)
+      }
+
+      // ---------- stone bridge with lanterns ----------
+      {
+        const bx = 160, bw = 180, deck = 91, thick = 3
+        // deck
+        P(bx, deck, bw, thick, '#2a3045')
+        P(bx, deck, bw, 1, '#4a5470')
+        // stone arches (3)
+        const arches = [[bx + 14, 34], [bx + 74, 34], [bx + 134, 34]]
+        for (const [ax, aw] of arches) {
+          // cut arch opening into the wall: draw wall first then clear
+          // wall segments between arches were drawn as solid deck extension
+          P(ax - 6, deck + thick, 6, 8, '#232a3d')
+          // arch shape by clearing dark water in a rounded opening
+          ctx.fillStyle = '#081426'
+          ctx.beginPath()
+          ctx.ellipse(ax + aw / 2, deck + thick + 12, aw / 2, 12, 0, Math.PI, 0)
+          ctx.fill()
+          // arch stone rim
+          ctx.strokeStyle = '#39425c'; ctx.lineWidth = 2
+          ctx.beginPath(); ctx.ellipse(ax + aw / 2, deck + thick + 12, aw / 2, 12, 0, Math.PI, 0); ctx.stroke()
+        }
+        // solid parts between arches
+        P(bx, deck + thick, 8, 9, '#232a3d')
+        P(bx + 56, deck + thick, 12, 9, '#232a3d')
+        P(bx + 116, deck + thick, 12, 9, '#232a3d')
+        P(bx + 176, deck + thick, 4, 9, '#232a3d')
+        // railing
+        for (let x = bx + 4; x < bx + bw; x += 10) {
+          P(x, deck - 6, 1, 6, '#39425c')
+        }
+        P(bx, deck - 7, bw, 1, '#4a5470')
+        // bridge lanterns
+        for (const lx of [bx + 26, bx + 90, bx + 154]) {
+          P(lx, deck - 16, 1, 10, '#0a0e18')
+          P(lx - 1, deck - 19, 3, 3, '#ffcf7a')
+          glow(lx, deck - 17.5, 15, 'rgba(255,190,100,ALPHA)', 0.4)
+          // reflection in the arch water
+          for (let k = 0; k < 5; k += 1.4) P(lx + Math.sin(k * 1.7) * 1.4, 100 + k, 2.5, 1, `rgba(255,190,105,${0.35 - k * 0.05})`)
+        }
+        // person on bridge
+        P(bx + 60, deck - 9, 3, 4, '#0b1120'); P(bx + 61, deck - 11, 2, 2, '#0b1120')
+        P(bx + 60, deck - 5, 1, 4, '#0b1120'); P(bx + 62, deck - 5, 1, 4, '#0b1120')
+      }
+
+      // ---------- small boat with lantern ----------
+      {
+        const bxp = 438, by = 101
+        P(bxp, by, 22, 3, '#1a1f2e'); P(bxp + 3, by - 2, 16, 2, '#252b3d'); P(bxp + 20, by - 3, 4, 3, '#1a1f2e')
+        P(bxp + 8, by - 11, 1, 9, '#0b101d'); P(bxp + 9, by - 12, 5, 2, '#2a3145')
+        P(bxp + 11, by - 15, 2, 3, '#ffcf7a')
+        glow(bxp + 12, by - 13, 16, 'rgba(255,195,105,ALPHA)', 0.42)
+        for (let k = 0; k < 7; k += 1.3) P(bxp + 10 + Math.sin(k * 1.9) * 2, by + 3 + k, 4 - k * 0.3, 1, `rgba(255,190,105,${0.35 - k * 0.04})`)
+      }
+
+      // ---------- foreground framing: tree and reeds ----------
+      {
+        // large tree silhouette on far right
+        const tx = 574, base = 110
+        P(tx, base - 26, 4, 26, '#070c17'); P(tx + 3, base - 22, 2, 18, '#0a1120')
+        P(tx - 18, base - 44, 40, 18, '#08101d'); P(tx - 24, base - 38, 52, 14, '#070d18'); P(tx - 14, base - 52, 30, 12, '#08101d')
+        P(tx - 6, base - 58, 18, 8, '#060b14'); P(tx - 26, base - 30, 22, 10, '#0a1322')
+        for (let i = 0; i < 14; i++) P(tx - 20 + rnd() * 44, base - 54 + rnd() * 26, 2, 2, rnd() < 0.4 ? '#14243b' : '#0d1a2d')
+        // left reeds / bush
+        P(0, 102, 46, 8, '#060b15'); P(6, 95, 26, 8, '#08101d'); P(14, 90, 14, 6, '#0a1322')
+        for (let i = 0; i < 8; i++) { const x = 4 + rnd() * 36; P(x, 100 - rnd() * 10, 1, 8 + rnd() * 4, '#0a1322') }
+      }
+
+      // warm/cool grading
+      P(0, 0, W, H, 'rgba(10,20,50,0.06)')
+    </script>
+  </body>
+</html>

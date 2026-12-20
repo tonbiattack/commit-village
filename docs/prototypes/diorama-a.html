@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Commit Village — Prototype A: Oblique Diorama</title>
+    <style>
+      html, body { margin: 0; background: #14161c; color: #d8d2c4; font: 14px system-ui, sans-serif; }
+      #wrap { width: 1200px; margin: 24px auto; }
+      canvas { display: block; width: 1200px; height: 220px; image-rendering: pixelated; border: 1px solid #2b2f3a; }
+      p { margin: 10px 0; opacity: .75; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <canvas id="scene" width="1200" height="220"></canvas>
+      <p>案A: 斜め見下ろしのジオラマ。手前の通りと広場、奥の屋並み、遠景の丘の3層。夕暮れ。</p>
+    </div>
+    <script>
+      const canvas = document.getElementById('scene')
+      const ctx = canvas.getContext('2d')
+      ctx.imageSmoothingEnabled = false
+      const W = 600, H = 110
+      ctx.scale(2, 2)
+      const P = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)) }
+
+      // deterministic rng for repeatable screenshots
+      let seed = 20261220
+      const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+      const pick = (arr) => arr[Math.floor(rnd() * arr.length)]
+
+      // ---------- sky (dusk) ----------
+      const skyBands = ['#10182f', '#16203b', '#1e2a49', '#283459', '#363f68', '#4a4a74', '#63547b', '#80617e', '#a06c78', '#c07a6e', '#d98d68', '#eaa268']
+      for (let i = 0; i < skyBands.length; i++) P(0, i * 3.3, W, 3.4, skyBands[i])
+      // stars
+      for (let i = 0; i < 46; i++) {
+        const x = Math.floor(rnd() * W), y = Math.floor(rnd() * 22)
+        P(x, y, 1, 1, rnd() < 0.3 ? '#ffe9c2' : '#cfd5ee')
+      }
+      // crescent moon upper right
+      ctx.fillStyle = '#ffe9bd'; ctx.beginPath(); ctx.arc(520, 14, 6, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#16203b'; ctx.beginPath(); ctx.arc(523, 12, 5.2, 0, Math.PI * 2); ctx.fill()
+      // thin clouds with warm underside
+      const cloud = (x, y, w) => {
+        P(x, y, w, 2, 'rgba(222,170,150,0.38)')
+        P(x + w * 0.12, y - 2, w * 0.55, 2, 'rgba(190,150,160,0.34)')
+        P(x + w * 0.3, y - 3.5, w * 0.3, 1.5, 'rgba(160,140,170,0.3)')
+        P(x + 2, y + 2, w - 4, 1, 'rgba(255,196,150,0.28)')
+      }
+      cloud(40, 20, 80); cloud(200, 30, 110); cloud(430, 26, 70); cloud(90, 34, 50)
+
+      // ---------- far hills ----------
+      const ridge = (baseY, amp, color, step, offset) => {
+        for (let x = 0; x < W; x += step) {
+          const n = Math.sin((x + offset) * 0.014) * amp + Math.sin((x + offset) * 0.031) * amp * 0.4
+          const h = Math.max(2, Math.round((amp + n) / step) * step)
+          P(x, baseY - h, step, h, color)
+        }
+      }
+      ridge(52, 14, '#3c4461', 3, 40)
+      // tiny far towers on ridge
+      P(118, 36, 3, 10, '#333a55'); P(117, 34, 5, 2, '#3c4461'); P(119, 31, 1, 3, '#3c4461')
+      P(470, 38, 4, 8, '#333a55'); P(469, 36, 6, 2, '#3c4461')
+      ridge(54, 9, '#2f3750', 2, 180)
+      // far town lights
+      for (let i = 0; i < 18; i++) P(20 + rnd() * 560, 44 + rnd() * 8, 1, 1, 'rgba(255,190,110,0.55)')
+
+      // ---------- plateau ground ----------
+      P(0, 50, W, 60, '#45563c')
+      P(0, 50, W, 3, '#52623f')
+      for (let i = 0; i < 90; i++) {
+        const x = rnd() * W, y = 53 + rnd() * 48
+        P(x, y, 1 + rnd() * 2, 1, rnd() < 0.5 ? '#3d4e35' : '#4f6141')
+      }
+
+      // ---------- house drawing ----------
+      const WALLS = ['#d8c39a', '#c9b48c', '#b8946f', '#a9a78f', '#c79f81', '#d2b28a', '#9fa78f']
+      const ROOFS = ['#a84a38', '#8f4a3a', '#5c5f7a', '#6d4b3d', '#7a3f3b', '#4f5f73', '#8a5a3c']
+      const SHUTTERS = ['#5e6a4e', '#6e4a3a', '#44546a', '#7a5a3a']
+
+      function drawHouse(x, base, w, h, opt) {
+        const roof = opt.roof || pick(ROOFS)
+        const wall = opt.wall || pick(WALLS)
+        const darkWall = mix(wall, '#2a2330', 0.28)
+        const darkRoof = mix(roof, '#1c1826', 0.32)
+        const lightRoof = mix(roof, '#ffe0b0', 0.22)
+        const trim = opt.trim || '#5a4334'
+        const floorH = Math.max(7, h / (opt.floors || 2))
+        // chimney (behind roof)
+        if (opt.chimney) {
+          const chx = x + w * (opt.chimney === 'left' ? 0.18 : 0.68)
+          P(chx, base - h - 11, 3, 9, '#6b5043')
+          P(chx - 1, base - h - 12, 5, 2, '#4c3a33')
+          P(chx, base - h - 11, 1, 8, '#8a6a56')
+        }
+        // wall
+        P(x, base - h, w, h, wall)
+        P(x, base - h, w, 2, trim)
+        P(x + w - 3, base - h, 3, h, darkWall)
+        P(x, base - 2, w, 2, darkWall)
+        // timber framing
+        if (opt.timber) {
+          P(x, base - floorH, w, 1, 'rgba(60,40,30,0.45)')
+          for (let k = 1; k < 4; k++) P(x + (w * k) / 4, base - h + 2, 1, h - 4, 'rgba(60,40,30,0.28)')
+        }
+        // roof
+        const rTop = base - h - 7
+        P(x - 2, base - h - 1, w + 4, 2, darkRoof)        // eave
+        P(x, base - h - 4, w, 3, roof)
+        P(x + 2, base - h - 6, w - 4, 2, roof)
+        P(x + 4, rTop, w - 8, 2, lightRoof)
+        // roof tile texture
+        for (let i = 0; i < w; i += 3) P(x + 1 + i, base - h - 3, 1, 1, darkRoof)
+        if (opt.style === 'tower') {
+          // small bell/clock tower rising from the roof
+          const tx = x + w / 2 - 4
+          P(tx, base - h - 18, 8, 14, wall)
+          P(tx - 1, base - h - 19, 10, 2, darkRoof)
+          P(tx + 1, base - h - 24, 6, 6, roof)
+          P(tx + 2, base - h - 27, 4, 3, roof)
+          P(tx + 3, base - h - 29, 2, 2, lightRoof)
+          P(tx + 3, base - h - 16, 2, 2, '#ffe6ac')
+          P(tx + 6, base - h - 17, 1, 4, '#33232a')
+        }
+        if (opt.style === 'spire') {
+          const tx = x + w * 0.62
+          P(tx, base - h - 16, 7, 13, wall)
+          P(tx + 1, base - h - 22, 5, 6, roof)
+          P(tx + 2, base - h - 26, 3, 4, roof)
+          P(tx + 3, base - h - 29, 1, 3, lightRoof)
+          P(tx + 2, base - h - 14, 2, 3, '#ffd98c')
+        }
+        // door
+        const dx = opt.door === 'left' ? x + 3 : opt.door === 'right' ? x + w - 7 : x + w / 2 - 2
+        const dh = Math.min(8, Math.max(5, floorH - 2))
+        P(dx - 1, base - dh - 1, 6, dh + 1, trim)
+        P(dx, base - dh, 4, dh, opt.doorColor || '#4a3326')
+        P(dx, base - dh, 4, 1, mix(opt.doorColor || '#4a3326', '#ffffff', 0.12))
+        P(dx + 3, base - dh * 0.5, 1, 1, '#e7c37a')
+        if (opt.awning) {
+          P(dx - 5, base - dh - 4, 14, 2, opt.awning)
+          P(dx - 4, base - dh - 2, 2, 2, opt.awning)
+          P(dx + 2, base - dh - 2, 2, 2, opt.awning)
+          P(dx + 7, base - dh - 2, 2, 2, opt.awning)
+        }
+        // windows
+        const rows = opt.floors || 2
+        const cols = Math.max(2, Math.floor(w / 11))
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (r === 0 && c === Math.floor(cols / 2) && opt.door !== 'none') continue
+            const wx = x + 4 + ((w - 8) * (c + 0.5)) / cols
+            const wy = base - h + 4 + r * floorH
+            if (wy + 3 > base - 3) continue
+            const lit = rnd() < 0.72
+            P(wx - 1, wy - 1, 5, 5, trim)
+            P(wx, wy, 3, 3, lit ? pick(['#ffd37e', '#ffc76b', '#ffe1a1', '#f7b955']) : '#2f3850')
+            if (lit) {
+              P(wx, wy, 1, 3, 'rgba(255,255,220,0.4)')
+              P(wx + 1, wy + 3, 2, 1, 'rgba(255,196,100,0.25)')
+            }
+          }
+        }
+        // flower box
+        if (opt.flowers) {
+          const wx = x + 3
+          P(wx, base - 4, 7, 2, '#4a3a2c'); P(wx + 1, base - 5, 1, 1, '#e36a8c'); P(wx + 4, base - 5, 1, 1, '#f0c557')
+        }
+        // warm window glow
+        if (opt.glow) {
+          const g = ctx.createRadialGradient(x + w / 2, base - h / 2, 1, x + w / 2, base - h / 2, w * 0.9)
+          g.addColorStop(0, 'rgba(255,190,100,0.16)'); g.addColorStop(1, 'rgba(255,190,100,0)')
+          ctx.fillStyle = g; ctx.fillRect(x - w * 0.6, base - h - 10, w * 2.2, h + 16)
+        }
+      }
+
+      function mix(a, b, t) {
+        const ah = a.startsWith('#') ? parseInt(a.slice(1), 16) : parseInt(a.slice(1), 16)
+        const bh = b.startsWith('#') ? parseInt(b.slice(1), 16) : parseInt(b.slice(1), 16)
+        const ar = (ah >> 16) & 255, ag = (ah >> 8) & 255, ab = ah & 255
+        const br = (bh >> 16) & 255, bg = (bh >> 8) & 255, bb = bh & 255
+        const c = (x, y) => Math.round(x + (y - x) * t)
+        return `rgb(${c(ar, br)},${c(ag, bg)},${c(ab, bb)})`
+      }
+
+      // ---------- far row of houses (base 59) ----------
+      const farHouses = [
+        { x: 8, w: 38, h: 15, style: 'gable', floors: 2, chimney: 'right', timber: true },
+        { x: 52, w: 30, h: 12, style: 'gable', floors: 1 },
+        { x: 88, w: 42, h: 17, style: 'spire', floors: 2, chimney: 'left' },
+        { x: 136, w: 32, h: 13, style: 'gable', floors: 2, timber: true },
+        { x: 174, w: 36, h: 15, style: 'gable', floors: 2, chimney: 'right' },
+        { x: 216, w: 30, h: 11, style: 'gable', floors: 1 },
+        { x: 252, w: 40, h: 16, style: 'tower', floors: 2 },
+        { x: 298, w: 34, h: 13, style: 'gable', floors: 2, chimney: 'left' },
+        { x: 338, w: 36, h: 16, style: 'spire', floors: 2 },
+        { x: 380, w: 30, h: 12, style: 'gable', floors: 1 },
+        { x: 416, w: 40, h: 15, style: 'gable', floors: 2, chimney: 'right', timber: true },
+        { x: 462, w: 32, h: 13, style: 'gable', floors: 2 },
+        { x: 500, w: 38, h: 17, style: 'spire', floors: 2, chimney: 'left' },
+        { x: 544, w: 32, h: 12, style: 'gable', floors: 1 },
+        { x: 580, w: 26, h: 14, style: 'gable', floors: 2 },
+      ]
+      // scale far row: roof heights above use h but let's draw with base 59 and slight scaling by shrinking h
+      const farBase = 60
+      for (const f of farHouses) {
+        const sc = 0.78
+        drawHouse(f.x, farBase, Math.round(f.w * sc), Math.round(f.h * sc) + 4, {
+          style: f.style, floors: f.floors, chimney: f.chimney, timber: f.timber,
+          roof: pick(ROOFS), wall: pick(WALLS), door: 'none', glow: false,
+        })
+      }
+      // atmospheric haze over far row
+      ctx.fillStyle = 'rgba(58,52,86,0.18)'; ctx.fillRect(0, 32, W, 32)
+
+      // smoke from some far chimneys
+      for (const [sx, sy] of [[64, 34], [214, 37], [334, 33], [540, 31]]) {
+        P(sx, sy, 2, 2, 'rgba(200,190,200,0.35)'); P(sx + 2, sy - 3, 2, 2, 'rgba(200,190,200,0.25)'); P(sx + 5, sy - 6, 2, 2, 'rgba(200,190,200,0.16)')
+      }
+
+      // ---------- cobbled lane between rows ----------
+      const laneTop = 60, laneBottom = 82
+      P(0, laneTop, W, laneBottom - laneTop, '#6d6258')
+      P(0, laneTop, W, 2, '#5b5149')
+      for (let y = laneTop + 2; y < laneBottom; y += 3) {
+        const off = ((y - laneTop) / 3) % 2 === 0 ? 0 : 4
+        for (let x = -off; x < W; x += 9) {
+          const shade = ['#84776a', '#7b6f63', '#8d7f70', '#756a5e', '#918272'][Math.floor(rnd() * 5)]
+          P(x + 1, y, 7, 2, shade)
+          if (rnd() < 0.25) P(x + 3, y, 3, 1, '#9a8b7a')
+        }
+      }
+      // curb lines
+      P(0, laneTop, W, 1, '#4a423c'); P(0, laneBottom - 1, W, 1, '#4a423c')
+      // side paths through the gap at center (plaza entrance)
+      P(268, laneBottom, 88, 22, '#7f7366')
+      for (let y = laneBottom; y < 104; y += 3) {
+        for (let x = 268 - ((y / 3) % 2) * 4; x < 356; x += 9) P(x, y, 7, 2, ['#8a7d6d', '#7e7265', '#928474'][Math.floor(rnd() * 3)])
+      }
+
+      // ---------- near row (left and right clusters, base 104) ----------
+      const nearHouses = [
+        { x: 6, w: 52, h: 20, style: 'gable', floors: 2, chimney: 'left', timber: true, flowers: true, glow: true, door: 'left' },
+        { x: 66, w: 44, h: 16, style: 'gable', floors: 2, chimney: 'right', awning: '#b9503f', glow: true },
+        { x: 118, w: 54, h: 23, style: 'tower', floors: 3, timber: true, glow: true, door: 'left' },
+        { x: 180, w: 46, h: 18, style: 'gable', floors: 2, chimney: 'left', flowers: true, glow: true },
+        { x: 232, w: 28, h: 14, style: 'gable', floors: 1, chimney: 'right', glow: true },
+        { x: 372, w: 40, h: 19, style: 'gable', floors: 2, chimney: 'left', timber: true, glow: true, door: 'left' },
+        { x: 420, w: 54, h: 22, style: 'spire', floors: 2, awning: '#3f6f8a', glow: true },
+        { x: 482, w: 46, h: 17, style: 'gable', floors: 2, chimney: 'right', flowers: true, glow: true },
+        { x: 536, w: 56, h: 21, style: 'gable', floors: 3, timber: true, chimney: 'left', glow: true, door: 'left' },
+      ]
+      const nearBase = 104
+      for (const n of nearHouses) {
+        drawHouse(n.x, nearBase, n.w, n.h, {
+          style: n.style, floors: n.floors, chimney: n.chimney, timber: n.timber, flowers: n.flowers,
+          awning: n.awning, glow: n.glow, door: n.door, roof: pick(ROOFS), wall: pick(WALLS),
+        })
+      }
+      // grass strips at bases
+      for (const n of nearHouses) {
+        P(n.x - 4, nearBase - 1, n.w + 8, 2, 'rgba(53,66,42,0.9)')
+      }
+
+      // ---------- central plaza ----------
+      const pTop = 82, pBottom = 104, pLeft = 252, pRight = 372
+      P(pLeft, pTop, pRight - pLeft, pBottom - pTop, '#84776a')
+      for (let y = pTop; y < pBottom; y += 3) {
+        const off = (y / 3) % 2 === 0 ? 0 : 4
+        for (let x = pLeft - off; x < pRight; x += 9) P(x + 1, y, 7, 2, ['#8f8172', '#7d7164', '#998a79'][Math.floor(rnd() * 3)])
+      }
+      // fountain
+      P(296, 96, 22, 5, '#5d5850'); P(297, 95, 20, 1, '#7f7870')
+      P(299, 98, 16, 2, '#3f5f77'); P(301, 97, 12, 1, '#6fa0b8')
+      P(303, 98, 8, 1, '#a7d3df')
+      P(305, 90, 4, 6, '#8a8278'); P(306, 89, 2, 2, '#c7bfb2')
+      P(304, 87, 6, 2, '#7c756b'); P(302, 88, 10, 1, '#6c665d')
+      // water jet pixels
+      P(306, 84, 2, 3, 'rgba(190,230,240,0.85)'); P(303, 86, 1, 2, 'rgba(190,230,240,0.6)'); P(310, 86, 1, 2, 'rgba(190,230,240,0.6)')
+      P(306, 99, 2, 6, '#4d7f97'); P(305, 101, 4, 4, '#3c6a80')
+      // benches
+      P(276, 95, 8, 2, '#6a4a36'); P(277, 97, 1, 2, '#4a3426'); P(282, 97, 1, 2, '#4a3426')
+      P(330, 92, 8, 2, '#6a4a36'); P(331, 94, 1, 2, '#4a3426'); P(336, 94, 1, 2, '#4a3426')
+      // plaza lamp
+      const lamp = (x, base, h, glow) => {
+        P(x, base - h, 1, h, '#2e2b30'); P(x - 1, base - h - 1, 3, 1, '#3f3a3c')
+        P(x - 1, base - h - 4, 3, 3, '#ffd27e'); P(x - 2, base - h - 5, 5, 1, '#3f3a3c')
+        if (glow) {
+          const g = ctx.createRadialGradient(x, base - h - 2, 0, x, base - h - 2, 12)
+          g.addColorStop(0, 'rgba(255,196,100,0.38)'); g.addColorStop(1, 'rgba(255,196,100,0)')
+          ctx.fillStyle = g; ctx.fillRect(x - 12, base - h - 14, 24, 24)
+        }
+      }
+      lamp(290, 101, 11, true); lamp(338, 100, 11, true)
+      // plaza trees
+      const tree = (x, base, h, pine) => {
+        P(x - 1, base - h * 0.45, 2, h * 0.45, '#4b3527')
+        if (pine) {
+          for (let i = 0; i < 4; i++) {
+            const ww = (4 - i) * 3
+            P(x - ww / 2, base - h * 0.45 - i * (h * 0.2), ww, h * 0.2, i % 2 === 0 ? '#2e4a35' : '#3a5a40')
+          }
+        } else {
+          const cy = base - h * 0.68
+          P(x - h * 0.34, cy, h * 0.68, h * 0.34, '#2f4a34')
+          P(x - h * 0.26, cy - h * 0.2, h * 0.52, h * 0.26, '#375639')
+          P(x - h * 0.14, cy - h * 0.34, h * 0.28, h * 0.2, '#416341')
+          P(x - h * 0.28, cy - h * 0.06, h * 0.22, h * 0.12, '#4a6c46')
+          P(x + h * 0.05, cy - h * 0.24, h * 0.18, h * 0.1, '#58794e')
+        }
+      }
+      tree(262, 103, 17, false); tree(360, 103, 15, false); tree(246, 60, 13, true); tree(382, 60, 12, false)
+      tree(28, 61, 11, false); tree(170, 61, 10, true); tree(580, 61, 11, false)
+
+      // ---------- villagers on the lane / plaza ----------
+      const shirt = ['#d9564a', '#4f86b8', '#c9a53e', '#73975a', '#9a6bb0', '#c9793d', '#e0d6c2']
+      const villager = (x, base, dir) => {
+        P(x, base - 6, 3, 4, pick(shirt))
+        P(x + 1, base - 8, 2, 2, '#e6b992')
+        P(x, base - 2, 1, 2, '#3a3340'); P(x + 2, base - 2, 1, 2, '#3a3340')
+        P(x + (dir > 0 ? 3 : -1), base - 4, 1, 1, 'rgba(255,220,160,0.7)')
+        P(x - 1, base, 5, 1, 'rgba(20,16,24,0.28)')
+      }
+      villager(84, 77, 1); villager(128, 79, -1); villager(170, 74, 1); villager(214, 80, -1); villager(252, 76, 1)
+      villager(286, 102, -1); villager(318, 100, 1); villager(340, 98, -1); villager(398, 78, 1); villager(452, 81, -1)
+      villager(500, 76, 1); villager(552, 79, -1); villager(60, 72, 1); villager(366, 62, 1)
+
+      // street lamps on lane
+      for (const x of [40, 122, 200, 242, 394, 486, 536]) lamp(x, 82, 12, true)
+
+      // ---------- diorama slab edge at the bottom ----------
+      // grass lip
+      P(0, 105, W, 2, '#3f5136')
+      for (let x = 0; x < W; x += 4 + Math.floor(rnd() * 5)) P(x, 106, 2 + rnd() * 3, 1, '#55704a')
+      // exposed soil / rock strata
+      P(0, 107, W, 3, '#3a3029')
+      P(0, 108, W, 2, '#2c2520')
+      for (let x = 0; x < W; x += 3) {
+        P(x, 107 + (rnd() < 0.5 ? 0 : 1), 2, 1, rnd() < 0.4 ? '#4d4137' : '#332a24')
+        if (rnd() < 0.2) P(x + 1, 109, 1, 1, '#5a4c3f')
+      }
+
+      // foreground bushes in the lower corners
+      const bush = (x, base, w) => {
+        P(x, base - 4, w, 4, '#2e4634'); P(x + 2, base - 6, w - 6, 2, '#36523b')
+        P(x + w * 0.2, base - 7, w * 0.25, 2, '#3f5f43'); P(x + w * 0.55, base - 5, w * 0.18, 1, '#557950')
+        P(x + 1, base - 5, 1, 1, '#e07a8a'); P(x + w * 0.45, base - 6, 1, 1, '#f0cf74')
+      }
+      bush(-4, 108, 34); bush(560, 108, 46); bush(576, 108, 30)
+
+      // warm overall dusk glaze
+      ctx.fillStyle = 'rgba(255,150,80,0.045)'; ctx.fillRect(0, 0, W, H)
+    </script>
+  </body>
+</html>

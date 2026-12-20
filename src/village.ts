@@ -5,7 +5,6 @@ import { dayPhase, languageKey, truncate, type DayPhase } from './format';
 import { type SceneryWeather } from './scenery';
 import { resolveScenery, sceneSignature } from './sceneSignature';
 import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season';
-import { stageFor } from './stage';
 import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
 import { unlockedLandmarks } from './landmarks';
 import { agentStatusColor } from './agents';
@@ -158,14 +157,71 @@ interface VillagePet {
   hop: number;
 }
 
-type Palette = { top: number; horizon: number; ground: number; groundDark: number; lit: boolean };
+type Palette = {
+  top: number;
+  skyMid: number;
+  horizon: number;
+  ground: number;
+  groundDark: number;
+  lit: boolean;
+  hillFar: number;
+  hillNear: number;
+  townWall: number;
+  townWallAlt: number;
+  townRoof: number;
+  townRoofAlt: number;
+  towerWall: number;
+  towerRoof: number;
+  quay: number;
+  quayDark: number;
+  quayLine: number;
+  water: number;
+  waterDeep: number;
+  waterLight: number;
+  window: number;
+  windowDim: number;
+};
 
 const PALETTES: Record<DayPhase, Palette> = {
-  night: { top: 0x0b1330, horizon: 0x24365c, ground: 0x1b2a22, groundDark: 0x141f1a, lit: true },
-  dawn: { top: 0x3b3f6b, horizon: 0xe0a074, ground: 0x3a5136, groundDark: 0x2b3d2a, lit: true },
-  day: { top: 0x6fa8d8, horizon: 0xd8ecf5, ground: 0x547f4c, groundDark: 0x3f6239, lit: false },
-  dusk: { top: 0x4a3f66, horizon: 0xe09a63, ground: 0x3d5538, groundDark: 0x2c3f2a, lit: true },
+  night: {
+    top: 0x080e24, skyMid: 0x121c3c, horizon: 0x2c3f68, ground: 0x1b2a22, groundDark: 0x141f1a, lit: true,
+    hillFar: 0x1a2745, hillNear: 0x131d34, townWall: 0x1f2c49, townWallAlt: 0x253556,
+    townRoof: 0x111a2e, townRoofAlt: 0x2b3a52, towerWall: 0x354464, towerRoof: 0x131c30,
+    quay: 0x2a3044, quayDark: 0x1b2031, quayLine: 0x3b445c,
+    water: 0x0b1732, waterDeep: 0x060d1f, waterLight: 0x8ea4d2,
+    window: 0xffd68a, windowDim: 0x2a3854,
+  },
+  dawn: {
+    top: 0x34406f, skyMid: 0x7e6789, horizon: 0xf5bf8d, ground: 0x3a5136, groundDark: 0x2b3d2a, lit: true,
+    hillFar: 0x4b5673, hillNear: 0x3c475e, townWall: 0x5d5a73, townWallAlt: 0x6d647b,
+    townRoof: 0x3a3349, townRoofAlt: 0x5e4640, towerWall: 0x8f7d88, towerRoof: 0x40384f,
+    quay: 0x8d7f86, quayDark: 0x655b6b, quayLine: 0xa8999f,
+    water: 0x4b5879, waterDeep: 0x293252, waterLight: 0xf5c09a,
+    window: 0xffe2a6, windowDim: 0x5a5570,
+  },
+  day: {
+    top: 0x367cbc, skyMid: 0x6fa9d6, horizon: 0xcfe9f4, ground: 0x547f4c, groundDark: 0x3f6239, lit: false,
+    hillFar: 0x7a9aa0, hillNear: 0x5f8580, townWall: 0xc2b4a0, townWallAlt: 0xb0a592,
+    townRoof: 0x9a5d4d, townRoofAlt: 0x7b8790, towerWall: 0xd6c6a8, towerRoof: 0x7d5a4d,
+    quay: 0xb4a58d, quayDark: 0x8a7f6d, quayLine: 0xd0c2aa,
+    water: 0x4e86aa, waterDeep: 0x2a5d7d, waterLight: 0xd9f0f7,
+    window: 0x9fc4d6, windowDim: 0x6f93a8,
+  },
+  dusk: {
+    top: 0x2c2b58, skyMid: 0x75507a, horizon: 0xf3a568, ground: 0x3d5538, groundDark: 0x2c3f2a, lit: true,
+    hillFar: 0x49405d, hillNear: 0x35304c, townWall: 0x4c4161, townWallAlt: 0x584b6c,
+    townRoof: 0x2b2540, townRoofAlt: 0x5a3a45, towerWall: 0x6e5a78, towerRoof: 0x302845,
+    quay: 0x6c5e70, quayDark: 0x463b52, quayLine: 0x8a798c,
+    water: 0x2e2e5c, waterDeep: 0x17183c, waterLight: 0xf3aa70,
+    window: 0xffd68a, windowDim: 0x4a3f55,
+  },
 };
+
+/** Stable pseudo-random number for the painted background (no frame-to-frame flicker). */
+function backdropHash(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
 
 const LANGUAGES: Record<string, { body: number; roof: number; door: number; style: 'gable' | 'dome' | 'flat' | 'wide' }> = {
   typescript: { body: 0x3f6f9e, roof: 0x2c4f73, door: 0x1d3550, style: 'wide' },
@@ -302,6 +358,20 @@ export class VillageRenderer {
   private resizeObserver: ResizeObserver | null = null;
   private visibilityHandler = () => this.applyTickerState();
   private lifeLayer = new Container();
+  /** Building lights mirrored in the water; scrolls with the foreground. */
+  private reflectionLayer = new Container();
+  /** Fixed water surface life (shimmer, boat, reeds) drawn in front of the quay. */
+  private waterFx = new Container();
+  private waterMotes: {
+    node: Graphics;
+    baseX: number;
+    baseY: number;
+    phase: number;
+    speed: number;
+    amp: number;
+  }[] = [];
+  private boat: Container | null = null;
+  private boatBaseY = 0;
   private ambient: AmbientCreature[] = [];
   private ambientTimers: { kind: AmbientKind; timer: number }[] = [];
   private ambientKey = '';
@@ -329,8 +399,9 @@ export class VillageRenderer {
       preference: 'webgl',
     });
     this.app = app;
-    app.stage.addChild(this.sky, this.stageRoot, this.lifeLayer);
+    app.stage.addChild(this.sky, this.stageRoot, this.waterFx, this.lifeLayer);
     this.stageRoot.addChild(
+      this.reflectionLayer,
       this.groundLayer,
       this.decoLayer,
       this.fogLayer,
@@ -1515,6 +1586,8 @@ export class VillageRenderer {
     this.drawLandmarks(width, height);
     this.drawDecorations(width, height);
     this.layoutHouses(width, height);
+    this.drawReflections(height);
+    this.drawWaterLife(width, height);
     this.drawSpecialization(width, height);
     this.drawOverlay(width, height);
     this.syncRareVillagers();
@@ -1643,39 +1716,257 @@ export class VillageRenderer {
     layer.addChild(label);
   }
 
+  private horizonY(height: number): number {
+    return Math.round(height * 0.62);
+  }
+
+  /** Height of the canal along the bottom edge (never dominant on short strips). */
+  private waterHeight(height: number): number {
+    return Math.max(16, Math.min(34, Math.round(height * 0.12)));
+  }
+
+  private waterlineY(height: number = this.sceneHeight): number {
+    return height - this.waterHeight(height);
+  }
+
   private drawSky(width: number, height: number): void {
     const palette = PALETTES[this.phase];
-    this.sky.clear();
-    const horizon = Math.round(height * 0.62);
+    const g = this.sky;
+    g.clear();
+    const horizon = this.horizonY(height);
+    const waterline = this.waterlineY(height);
+    const unit = Math.max(0.7, Math.min(1.35, height / 220));
     for (let i = 0; i < SKY_BANDS; i += 1) {
       const t = i / (SKY_BANDS - 1);
-      this.sky.rect(0, Math.round((horizon / SKY_BANDS) * i), width, Math.ceil(horizon / SKY_BANDS) + 1);
-      this.sky.fill(lerpColor(palette.top, palette.horizon, t));
+      const y0 = Math.round((horizon / SKY_BANDS) * i);
+      const y1 = Math.round((horizon / SKY_BANDS) * (i + 1));
+      const color =
+        t < 0.62
+          ? lerpColor(palette.top, palette.skyMid, t / 0.62)
+          : lerpColor(palette.skyMid, palette.horizon, (t - 0.62) / 0.38);
+      g.rect(0, y0, width, y1 - y0 + 1).fill(color);
+    }
+
+    // Sun, moon, stars and a few flat clouds keep the sky from being a flat band.
+    if (this.phase === 'night') {
+      for (let i = 0; i < 48; i += 1) {
+        const sx = Math.round(backdropHash(i * 1.31) * width);
+        const sy = Math.round(backdropHash(i * 2.73 + 5) * horizon * 0.56);
+        const sr = backdropHash(i * 4.17 + 9) > 0.84 ? 1.4 : 0.9;
+        g.circle(sx, sy, sr).fill(0xf5f0dc, 0.35 + backdropHash(i + 21) * 0.45);
+      }
+      const mx = Math.round(width * 0.84);
+      const my = Math.max(22, Math.round(horizon * 0.22));
+      g.circle(mx, my, 19).fill(0xf6f0d8, 0.04);
+      g.circle(mx, my, 14).fill(0xf6f0d8, 0.04);
+      g.circle(mx, my, 11).fill(0xf6f0d8, 0.92);
+      g.circle(mx + 5, my - 3, 10).fill(palette.top, 0.95);
+    } else {
+      const sunX = Math.round(width * (this.phase === 'day' ? 0.8 : 0.72));
+      const sunY =
+        this.phase === 'day'
+          ? Math.max(26, Math.round(horizon * 0.22))
+          : Math.round(horizon - 16 * unit);
+      const sunColor = this.phase === 'day' ? 0xfff3c4 : 0xffd59b;
+      g.circle(sunX, sunY, this.phase === 'day' ? 28 : 38).fill(sunColor, 0.1);
+      g.circle(sunX, sunY, this.phase === 'day' ? 13 : 15).fill(sunColor, 0.95);
+      const cloud = (cx: number, cy: number, cw: number, alpha: number) => {
+        const color = this.phase === 'day' ? 0xffffff : 0xf4c9a4;
+        g.ellipse(cx, cy, cw, cw * 0.24).fill(color, alpha);
+        g.ellipse(cx - cw * 0.35, cy + 2, cw * 0.45, cw * 0.2).fill(color, alpha * 0.9);
+        g.ellipse(cx + cw * 0.4, cy + 3, cw * 0.4, cw * 0.18).fill(color, alpha * 0.85);
+      };
+      cloud(width * 0.2, Math.max(22, horizon * 0.2), 44, this.phase === 'day' ? 0.55 : 0.3);
+      cloud(width * 0.47, Math.max(16, horizon * 0.12), 34, this.phase === 'day' ? 0.4 : 0.2);
+      cloud(width * 0.9, Math.max(30, horizon * 0.3), 28, this.phase === 'day' ? 0.35 : 0.22);
+    }
+
+    // Layered hills: stepped columns match the rest of the pixel-art town.
+    const colWidth = 12;
+    for (let x = -colWidth; x < width + colWidth; x += colWidth) {
+      const farH = (27 + Math.sin(x * 0.005 + 0.8) * 9 + Math.sin(x * 0.013 + 2.1) * 5) * unit;
+      g.rect(x, Math.round(horizon - farH), colWidth + 1, Math.round(farH) + 4).fill(palette.hillFar);
+    }
+    for (let x = -colWidth; x < width + colWidth; x += colWidth) {
+      const nearH = (14 + Math.sin(x * 0.007 + 3) * 7 + Math.sin(x * 0.019) * 3) * unit;
+      g.rect(x, Math.round(horizon - nearH), colWidth + 1, Math.round(nearH) + 4).fill(palette.hillNear);
+    }
+    // A handful of dark trees scattered on the near hill.
+    for (let i = 0; i < 26; i += 1) {
+      const tx = Math.round(backdropHash(i * 1.9 + 3) * width);
+      const ty = Math.round(horizon - (10 + backdropHash(i * 3.1 + 8) * 20) * unit);
+      const th = Math.round((3 + backdropHash(i * 2.2) * 3) * unit);
+      g.rect(tx, ty, 1, th + 2).fill(palette.hillNear, 0.9);
+      g.circle(tx, ty, Math.max(2, th)).fill(palette.hillFar, 0.9);
+    }
+
+    const drawTownHouse = (
+      x: number,
+      base: number,
+      w: number,
+      h: number,
+      roofH: number,
+      seed: number,
+      rows: number,
+      cols: number,
+      win: number,
+    ) => {
+      const wall = backdropHash(seed * 1.7 + 2) > 0.5 ? palette.townWall : palette.townWallAlt;
+      const roof = backdropHash(seed * 2.3 + 7) > 0.55 ? palette.townRoof : palette.townRoofAlt;
+      const top = base - h;
+      const left = Math.round(x);
+      g.rect(left, top, w, h + 2).fill(wall);
+      g.rect(left, top, w, 1).fill(0x000000, 0.16);
+      if (backdropHash(seed * 3.7 + 1) > 0.6) {
+        g.rect(left + Math.round(w * 0.68), top - Math.round(roofH * 0.7), 3, Math.max(4, Math.round(roofH * 0.8))).fill(roof);
+      }
+      g.poly([
+        left - 2, top,
+        left + Math.round(w / 2), top - roofH,
+        left + w + 2, top,
+      ]).fill(roof);
+      const cellW = w / (cols + 1);
+      const cellH = h / (rows + 1);
+      for (let row = 0; row < rows; row += 1) {
+        for (let col = 0; col < cols; col += 1) {
+          const lit = palette.lit && backdropHash(seed * 7.3 + row * 31 + col * 17) > 0.42;
+          const wx = Math.round(left + cellW * (col + 1) - win / 2);
+          const wy = Math.round(top + cellH * (row + 0.62));
+          g.rect(wx, wy, win, Math.max(2, Math.round(win * 1.3))).fill(
+            lit ? palette.window : palette.windowDim,
+            lit ? 0.92 : 0.72,
+          );
+        }
+      }
+      if (backdropHash(seed * 5.1) > 0.5) {
+        g.rect(left + Math.round(w * 0.3), top - Math.round(roofH * 0.75), 2, Math.max(3, Math.round(roofH * 0.6))).fill(palette.townWallAlt, 0.85);
+      }
+    };
+
+    // Far row, then the clock tower, then the closer row so the tower reads as a landmark.
+    const farBase = Math.round(horizon - 32 * unit);
+    let x = -6;
+    let index = 0;
+    while (x < width + 6) {
+      const w = Math.round(18 + backdropHash(index * 1.1 + 3) * 12);
+      const h = Math.round((14 + backdropHash(index * 2.9 + 7) * 10) * unit);
+      const roofH = Math.round((5 + backdropHash(index * 3.3 + 1) * 4) * unit);
+      drawTownHouse(x, farBase, w, h, roofH, index + 1, 1, 2, 2);
+      x += w + Math.round(1 + backdropHash(index * 4.7 + 2) * 3);
+      index += 1;
+    }
+    const midBase = Math.round(horizon - 13 * unit);
+    x = -8;
+    index = 0;
+    while (x < width + 8) {
+      const w = Math.round(24 + backdropHash(index * 1.27 + 31) * 14);
+      const h = Math.round((19 + backdropHash(index * 2.3 + 51) * 13) * unit);
+      const roofH = Math.round((7 + backdropHash(index * 3.9 + 71) * 4) * unit);
+      drawTownHouse(x, midBase, w, h, roofH, index + 101, 2, 2 + (index % 2), 2);
+      x += w + Math.round(2 + backdropHash(index * 4.1 + 91) * 4);
+      index += 1;
+    }
+
+    const towerX = Math.round(width * 0.56);
+    const towerW = Math.round(16 * Math.max(0.9, unit));
+    const towerH = Math.round(46 * unit);
+    const towerBase = Math.round(horizon - 3 * unit);
+    const towerTop = towerBase - towerH;
+    g.rect(towerX - Math.round(towerW / 2), towerTop, towerW, towerH + 2).fill(palette.towerWall);
+    g.rect(towerX - Math.round(towerW / 2), towerTop, 2, towerH + 2).fill(0x000000, 0.14);
+    g.rect(towerX - Math.round(towerW / 2) - 1, towerTop - 2, towerW + 2, 3).fill(palette.towerRoof);
+    g.poly([
+      towerX - Math.round(towerW / 2) - 2, towerTop - 1,
+      towerX, towerTop - Math.round(18 * unit),
+      towerX + Math.round(towerW / 2) + 2, towerTop - 1,
+    ]).fill(palette.towerRoof);
+    const clockY = towerTop + Math.round(12 * unit);
+    if (palette.lit) g.circle(towerX, clockY, 15).fill(palette.window, 0.07);
+    g.circle(towerX, clockY, 5).fill(palette.lit ? 0xffe3a0 : 0xf2ead6);
+    g.circle(towerX, clockY, 5).stroke({ color: palette.towerRoof, width: 1 });
+    g.moveTo(towerX, clockY).lineTo(towerX, clockY - 3).stroke({ color: 0x35302a, width: 1 });
+    g.moveTo(towerX, clockY).lineTo(towerX + 2, clockY + 1).stroke({ color: 0x35302a, width: 1 });
+    const bellY = towerTop + Math.round(towerH * 0.62);
+    g.rect(towerX - 4, bellY, 3, Math.round(7 * unit)).fill(palette.lit ? palette.window : palette.windowDim, 0.88);
+    g.rect(towerX + 1, bellY, 3, Math.round(7 * unit)).fill(palette.lit ? palette.window : palette.windowDim, 0.88);
+
+    // Quiet waterfront ground: stone quay, low embankment, canal.
+    g.rect(0, horizon, width, waterline - horizon).fill(palette.quay);
+    const gradientTop = horizon + Math.round((waterline - horizon) * 0.55);
+    g.rect(0, gradientTop, width, waterline - gradientTop).fill(palette.quayDark, 0.32);
+    g.rect(0, horizon, width, 2).fill(palette.quayLine, 0.3);
+    const paverRows = 4;
+    const paverSpan = Math.max(12, waterline - horizon - 6);
+    for (let row = 0; row < paverRows; row += 1) {
+      const y = horizon + Math.round((paverSpan / paverRows) * (row + 1));
+      const rowH = Math.round(paverSpan / paverRows);
+      g.rect(0, y, width, 1).fill(palette.quayLine, 0.2);
+      for (let px = (row % 2) * 22; px < width; px += 44) {
+        g.rect(Math.round(px), y - rowH, 1, rowH).fill(palette.quayLine, 0.16);
+      }
+    }
+    const wallTop = waterline - 5;
+    g.rect(0, wallTop, width, 7).fill(palette.quayDark);
+    g.rect(0, wallTop, width, 2).fill(palette.quayLine, 0.32);
+    for (let bx = 0; bx < width; bx += 26) {
+      g.rect(bx, wallTop + 2, 1, 5).fill(0x000000, 0.18);
+    }
+    g.rect(0, waterline + 2, width, 2).fill(0x000000, 0.32);
+    for (let i = 0; i < 5; i += 1) {
+      const t = i / 4;
+      const y0 = waterline + 2 + Math.round(((height - waterline - 2) / 5) * i);
+      const y1 = waterline + 2 + Math.round(((height - waterline - 2) / 5) * (i + 1));
+      g.rect(0, y0, width, y1 - y0 + 1).fill(lerpColor(palette.water, palette.waterDeep, t));
+    }
+    for (let i = 0; i < 40; i += 1) {
+      const wx = Math.round(backdropHash(i * 1.7 + 11) * width);
+      const wy = Math.round(waterline + 5 + backdropHash(i * 2.3 + 5) * Math.max(1, height - waterline - 8));
+      const wl = Math.round(3 + backdropHash(i * 3.9 + 2) * 8);
+      g.rect(wx, wy, wl, 1).fill(palette.waterLight, 0.1 + backdropHash(i * 5.1 + 4) * 0.2);
+    }
+    // A low stone footbridge ties the near bank to the old town.
+    const bridgeSpan = Math.round(width * 0.16);
+    const bridgeLeft = Math.round(width * 0.67);
+    const bridgeDeck = waterline - 4;
+    const bridgeArch = Math.round(bridgeSpan / 3);
+    g.rect(bridgeLeft, bridgeDeck + 3, bridgeSpan, 7).fill(palette.quayDark);
+    g.rect(bridgeLeft, bridgeDeck, bridgeSpan, 4).fill(palette.quayDark);
+    g.rect(bridgeLeft, bridgeDeck + 2, bridgeSpan, 1).fill(0x000000, 0.22);
+    g.rect(bridgeLeft, bridgeDeck - 2, bridgeSpan, 2).fill(palette.quayLine, 0.82);
+    for (let i = 0; i <= 3; i += 1) {
+      const px = bridgeLeft + bridgeArch * i;
+      g.rect(px - 1, bridgeDeck - 4, 2, 5).fill(palette.quayLine, 0.86);
+      g.rect(px - 2, bridgeDeck - 5, 4, 1).fill(palette.quayLine, 0.86);
+    }
+    const archColor = lerpColor(palette.water, palette.waterDeep, 0.25);
+    for (let i = 0; i < 3; i += 1) {
+      const cx = bridgeLeft + bridgeArch * (i + 0.5);
+      g.ellipse(cx, bridgeDeck + 7, bridgeArch * 0.32, 5).fill(archColor);
+    }
+    const lampColor = palette.lit ? palette.window : palette.windowDim;
+    for (const px of [bridgeLeft + 4, bridgeLeft + bridgeSpan - 4]) {
+      if (palette.lit) g.circle(px, bridgeDeck - 7, 7).fill(palette.window, 0.1);
+      g.rect(px - 1, bridgeDeck - 8, 2, 2).fill(lampColor, 0.95);
+    }
+
+    // Broken reflections of the big lights on the water.
+    const lightX = Math.round(
+      width * (this.phase === 'night' ? 0.84 : this.phase === 'day' ? 0.8 : 0.72),
+    );
+    const waterRoom = Math.max(2, height - waterline - 3);
+    for (let k = 0; k < 5; k += 1) {
+      const wy = waterline + 4 + Math.round((waterRoom / 5) * k);
+      const ww = 5 + k * 2;
+      const wx = lightX - Math.round(ww / 2) + Math.round(Math.sin(k * 2.1 + this.elapsed * 0.6) * 2);
+      g.rect(wx, wy, ww, 1).fill(palette.waterLight, 0.16 + k * 0.03);
     }
     if (palette.lit) {
-      this.sky.circle(width * 0.64, height * 0.17, 17).fill(0xf4efd8, 0.9);
-      this.sky.circle(width * 0.64 + 5, height * 0.17 - 3, 14).fill(palette.top, 0.55);
-      const stars = [
-        [0.08, 0.12], [0.18, 0.22], [0.3, 0.08], [0.42, 0.18], [0.55, 0.1],
-        [0.64, 0.26], [0.72, 0.07], [0.9, 0.3], [0.12, 0.32], [0.5, 0.3],
-      ];
-      for (const [sx, sy] of stars) {
-        this.sky.circle(sx * width, sy * height, 1.2).fill(0xf7f3e0, this.phase === 'night' ? 0.85 : 0.35);
+      const towerRefK = Math.min(3, Math.max(0, height - waterline - 5));
+      for (let k = 0; k < towerRefK + 2; k += 1) {
+        const wy = waterline + 5 + Math.round((waterRoom / 4) * k);
+        if (wy >= height - 1) break;
+        g.rect(towerX - 1 + Math.round(Math.sin(k * 1.7) * 1.5), wy, 2, 1).fill(palette.window, 0.16);
       }
-    } else {
-      this.sky.circle(width * 0.64, height * 0.16, 21).fill(0xfff3c4, 0.95);
-      this.sky.ellipse(width * 0.2, height * 0.16, 46, 12).fill(0xffffff, 0.5);
-      this.sky.ellipse(width * 0.55, height * 0.1, 38, 10).fill(0xffffff, 0.38);
-    }
-    this.sky.ellipse(width * 0.08, height * 0.62, width * 0.34, 90).fill(palette.groundDark, 0.55);
-    this.sky.ellipse(width * 0.9, height * 0.62, width * 0.4, 110).fill(palette.groundDark, 0.4);
-    const skyline = stageFor(this.state?.totals.commitsSeen ?? 0).stage.skyline;
-    const ridge = Math.round(height * 0.37);
-    for (let i = 0; i < skyline; i += 1) {
-      const t = skyline === 1 ? 0.5 : i / (skyline - 1);
-      const bx = width * (0.03 + t * 0.94);
-      const bh = 9 + ((i * 37) % 18);
-      this.sky.rect(bx, ridge - bh, 9 + (i % 3) * 4, bh).fill(0x1b2131, 0.55);
     }
   }
 
@@ -1683,53 +1974,142 @@ export class VillageRenderer {
   private drawLandmarks(width: number, height: number): void {
     const built = unlockedLandmarks(this.state?.totals.commitsSeen ?? 0);
     if (built.length === 0) return;
+    const palette = PALETTES[this.phase];
     const ridge = Math.round(height * 0.37);
     const slots = [0.1, 0.26, 0.9];
-    const shade = 0x242c40;
+    const shade = lerpColor(palette.townWall, 0x000000, 0.2);
+    const detail = lerpColor(palette.townWallAlt, 0x000000, 0.08);
+    const glow = palette.lit ? 0xffe0a3 : 0xbfd8e8;
     built.forEach((landmark, index) => {
-      const x = width * slots[index];
+      const x = Math.round(width * slots[index]);
       const base = ridge + 6;
       if (landmark.id === 'library') {
-        this.sky.rect(x, base - 18, 46, 18).fill(shade, 0.9);
-        this.sky.rect(x - 3, base - 22, 52, 5).fill(shade, 0.9);
+        this.sky.rect(x, base - 18, 46, 18).fill(shade, 0.94);
+        this.sky.rect(x - 3, base - 22, 52, 5).fill(shade, 0.94);
         for (let column = 0; column < 4; column += 1) {
-          this.sky.rect(x + 4 + column * 11, base - 16, 5, 16).fill(0x3a4560, 0.9);
+          this.sky.rect(x + 4 + column * 11, base - 16, 5, 16).fill(detail, 0.94);
         }
-        this.sky.rect(x + 18, base - 13, 8, 13).fill(0xffe0a3, 0.45);
+        this.sky.rect(x + 18, base - 13, 8, 13).fill(glow, palette.lit ? 0.55 : 0.25);
       } else if (landmark.id === 'observatory') {
-        this.sky.rect(x, base - 24, 30, 24).fill(shade, 0.9);
-        this.sky.circle(x + 15, base - 24, 15).fill(shade, 0.9);
-        this.sky.circle(x + 15, base - 26, 9).fill(0x3a4560, 0.9);
-        this.sky.rect(x + 14, base - 46, 3, 14).fill(0x6b7280, 0.9);
+        this.sky.rect(x, base - 24, 30, 24).fill(shade, 0.94);
+        this.sky.circle(x + 15, base - 24, 15).fill(shade, 0.94);
+        this.sky.circle(x + 15, base - 26, 9).fill(detail, 0.94);
+        this.sky.rect(x + 14, base - 46, 3, 14).fill(detail, 0.95);
       } else {
-        this.sky.rect(x, base - 34, 34, 34).fill(shade, 0.92);
+        this.sky.rect(x, base - 34, 34, 34).fill(shade, 0.94);
         for (let tooth = 0; tooth < 4; tooth += 1) {
-          this.sky.rect(x - 2 + tooth * 9, base - 38, 6, 5).fill(shade, 0.92);
+          this.sky.rect(x - 2 + tooth * 9, base - 38, 6, 5).fill(shade, 0.94);
         }
-        this.sky.rect(x + 26, base - 52, 2, 16).fill(0x6b7280, 0.9);
+        this.sky.rect(x + 26, base - 52, 2, 16).fill(detail, 0.95);
         this.sky.rect(x + 28, base - 52, 9, 5).fill(0xd34b4b, 0.9);
       }
     });
   }
 
-  private drawGround(width: number, height: number): void {    const palette = PALETTES[this.phase];
-    const horizon = Math.round(height * 0.62);
-    const ground = this.groundLayer;
-    this.clearLayer(ground);
+  private drawGround(_width: number, _height: number): void {
+    // The quay and canal are painted as part of the fixed backdrop now.
+    this.clearLayer(this.groundLayer);
+  }
+
+  /** Warm window and door lights mirrored in the canal below each house. */
+  private drawReflections(height: number): void {
+    this.clearLayer(this.reflectionLayer);
+    const waterline = this.waterlineY(height);
+    const room = height - waterline - 3;
+    if (room < 3) return;
+    const palette = PALETTES[this.phase];
     const g = new Graphics();
-    const grass = this.tint.grass == null ? palette.ground : lerpColor(palette.ground, this.tint.grass, 0.6);
-    const grassDark = this.tint.grass == null ? palette.groundDark : lerpColor(palette.groundDark, this.tint.grass, 0.4);
-    g.rect(0, horizon, width, height - horizon).fill(grass);
-    g.rect(0, horizon, width, 6).fill(lerpColor(grass, 0xffffff, 0.12));
-    g.rect(0, height - 46, width, 46).fill(grassDark, 0.55);
-    g.rect(0, horizon + 44, width, 16).fill(0xd9c9a3, 0.22);
-    ground.addChild(g);
+    for (const house of this.houses) {
+      const level = house.building.level;
+      const count = Math.min(3, 1 + Math.floor(level / 4));
+      for (let i = 0; i < count; i += 1) {
+        const seed = house.building.repositoryId * 0.37 + i * 1.9;
+        const fx = house.x + (backdropHash(seed) - 0.5) * house.width * 0.62;
+        const len = Math.min(
+          room,
+          4 + Math.round(backdropHash(seed + 5) * room * 0.5) + Math.min(level, 10),
+        );
+        const color = palette.lit ? palette.window : palette.waterLight;
+        const alpha = palette.lit ? 0.2 + backdropHash(seed + 9) * 0.12 : 0.1;
+        g.rect(Math.round(fx) - 1, waterline + 2, 2, len).fill(color, alpha);
+        g.rect(Math.round(fx) - 4, waterline + 3, 8, Math.max(2, Math.round(len * 0.5))).fill(color, alpha * 0.45);
+      }
+    }
+    this.reflectionLayer.addChild(g);
+  }
+
+  /** Reeds, a moored boat and slowly drifting glints on the canal. */
+  private drawWaterLife(width: number, height: number): void {
+    this.clearLayer(this.waterFx);
+    this.waterMotes = [];
+    this.boat = null;
+    const waterline = this.waterlineY(height);
+    const room = height - waterline;
+    if (room < 10) return;
+    const palette = PALETTES[this.phase];
+    const reedColor =
+      this.tint.foliage == null
+        ? 0x2f5a34
+        : lerpColor(this.tint.foliage, 0x000000, 0.35);
+    const reeds = new Graphics();
+    for (let i = 0; i < 5; i += 1) {
+      const rh = Math.round(7 + backdropHash(i * 1.3 + 4) * Math.min(14, room - 4));
+      const lx = 8 + i * 5;
+      const rx = width - 10 - i * 5;
+      reeds.rect(lx, height - rh, 1, rh).fill(reedColor, 0.9);
+      reeds.rect(rx, height - rh - (i % 2), 1, rh + (i % 2)).fill(reedColor, 0.9);
+      if (i % 2 === 0) {
+        reeds.ellipse(lx + 2, height - rh + 2, 3, 1.3).fill(reedColor, 0.8);
+        reeds.ellipse(rx - 2, height - rh + 2, 3, 1.3).fill(reedColor, 0.8);
+      }
+    }
+    this.waterFx.addChild(reeds);
+    for (let i = 0; i < 18; i += 1) {
+      const w = 2 + Math.round(backdropHash(i * 1.7 + 3) * 4);
+      const node = new Graphics().rect(-w / 2, 0, w, 1).fill(palette.waterLight);
+      const baseX = Math.round(backdropHash(i * 2.9 + 13) * width);
+      const baseY =
+        waterline + 4 + Math.round(backdropHash(i * 2.3 + 7) * Math.max(1, room - 8));
+      node.x = baseX;
+      node.y = baseY;
+      node.alpha = 0.25 + backdropHash(i * 3.1 + 2) * 0.3;
+      this.waterFx.addChild(node);
+      this.waterMotes.push({
+        node,
+        baseX,
+        baseY,
+        phase: backdropHash(i * 4.7 + 6) * 6.28,
+        speed: 0.4 + backdropHash(i * 5.3 + 8) * 0.5,
+        amp: 2 + backdropHash(i * 6.1 + 1) * 4,
+      });
+    }
+    const boat = new Container();
+    const hull = new Graphics();
+    hull.roundRect(-14, -2, 28, 5, 2).fill(0x2c2219);
+    hull.rect(-11, -4, 22, 2).fill(0x6a4a32);
+    hull.rect(-8, -6, 13, 2).fill(0x4a3524);
+    hull.rect(7, -8, 1, 6).fill(0x3a2e22);
+    hull.circle(8, -9, 2).fill(palette.window, palette.lit ? 0.95 : 0.55);
+    boat.addChild(hull);
+    if (palette.lit) {
+      boat.addChild(new Graphics().circle(8, -9, 8).fill(palette.window, 0.1));
+    }
+    const boatX = Math.min(width - 40, Math.max(40, width * 0.86));
+    const boatY = Math.min(height - 5, waterline + Math.max(8, Math.round(room * 0.55)));
+    boat.x = boatX;
+    boat.y = boatY;
+    this.waterFx.addChild(boat);
+    this.boat = boat;
+    this.boatBaseY = boatY;
   }
 
   private drawDecorations(width: number, height: number): void {
     const owned = new Set(this.state?.decorations ?? []);
     const palette = PALETTES[this.phase];
     const horizon = Math.round(height * 0.62);
+    const waterline = this.waterlineY(height);
+    /** Keep every decorative item on the quay instead of standing in the canal. */
+    const settle = (offset: number) => Math.min(horizon + offset, waterline - 6);
     const layer = this.decoLayer;
     const tree = (g: Graphics, x: number, y: number, scale: number) => {
       const foliage = this.tint.foliage ?? 0x2f5a34;
@@ -1748,8 +2128,8 @@ export class VillageRenderer {
 
     // Default scenery so the strip never looks empty. Not draggable.
     const base = new Graphics();
-    tree(base, Math.max(28, width * 0.04), horizon + 20, 1.1);
-    tree(base, Math.min(width - 30, width * 0.96), horizon + 26, 1.3);
+    tree(base, Math.max(28, width * 0.04), settle(20), 1.1);
+    tree(base, Math.min(width - 30, width * 0.96), settle(26), 1.3);
     layer.addChild(base);
 
     const add = (
@@ -1784,26 +2164,26 @@ export class VillageRenderer {
       add(
         'lamp',
         (g) => {
-          lamp(g, width * 0.18, horizon + 60, 1);
-          lamp(g, width * 0.72, horizon + 66, 1);
+          lamp(g, width * 0.18, settle(60), 1);
+          lamp(g, width * 0.72, settle(66), 1);
         },
         width * 0.18 - 30,
         horizon + 10,
         width * 0.72 + 30,
-        horizon + 72,
+        settle(72),
       );
     }
     if (owned.has('tree')) {
       add(
         'tree',
         (g) => {
-          tree(g, width * 0.28, horizon + 58, 1);
-          tree(g, width * 0.55, horizon + 50, 0.85);
+          tree(g, width * 0.28, settle(58), 1);
+          tree(g, width * 0.55, settle(50), 0.85);
         },
         width * 0.28 - 28,
         horizon + 12,
         width * 0.55 + 28,
-        horizon + 60,
+        settle(60),
       );
     }
     if (owned.has('bench')) {
@@ -1811,7 +2191,7 @@ export class VillageRenderer {
         'bench',
         (g) => {
           const x = width * 0.45;
-          const y = horizon + 84;
+          const y = settle(84);
           g.rect(x - 22, y - 8, 44, 5).fill(0x8a5f36);
           g.rect(x - 22, y - 16, 44, 4).fill(0x9c6c3e);
           g.rect(x - 18, y - 8, 4, 10).fill(0x4a3a26);
@@ -1820,7 +2200,7 @@ export class VillageRenderer {
         width * 0.45 - 26,
         horizon + 64,
         width * 0.45 + 26,
-        horizon + 96,
+        settle(96),
       );
     }
     if (owned.has('well')) {
@@ -1828,7 +2208,7 @@ export class VillageRenderer {
         'well',
         (g) => {
           const x = width * 0.63;
-          const y = horizon + 88;
+          const y = settle(88);
           g.ellipse(x, y, 20, 7).fill(0x6c6a5e);
           g.rect(x - 16, y - 18, 5, 18).fill(0x6c6a5e);
           g.rect(x + 11, y - 18, 5, 18).fill(0x6c6a5e);
@@ -1838,7 +2218,7 @@ export class VillageRenderer {
         width * 0.63 - 28,
         horizon + 50,
         width * 0.63 + 28,
-        horizon + 98,
+        settle(98),
       );
     }
     if (owned.has('fountain')) {
@@ -1846,7 +2226,7 @@ export class VillageRenderer {
         'fountain',
         (g) => {
           const x = width * 0.5;
-          const y = horizon + 96;
+          const y = settle(96);
           g.ellipse(x, y, 30, 10).fill(0x8d8a7a);
           g.ellipse(x, y - 2, 25, 7).fill(0x4f7d96);
           g.rect(x - 4, y - 22, 8, 20).fill(0x8d8a7a);
@@ -1855,7 +2235,7 @@ export class VillageRenderer {
         width * 0.5 - 34,
         horizon + 58,
         width * 0.5 + 34,
-        horizon + 108,
+        settle(108),
       );
     }
     if (owned.has('signpost')) {
@@ -1863,7 +2243,7 @@ export class VillageRenderer {
         'signpost',
         (g) => {
           const x = width * 0.1;
-          const y = horizon + 50;
+          const y = settle(50);
           g.rect(x - 2, y - 30, 4, 30).fill(0x6b4c30);
           g.rect(x - 14, y - 38, 30, 12).fill(0x8a5f36);
           g.rect(x - 10, y - 35, 18, 2).fill(0xe3d6b4, 0.7);
@@ -1871,7 +2251,7 @@ export class VillageRenderer {
         width * 0.1 - 18,
         horizon + 8,
         width * 0.1 + 20,
-        horizon + 54,
+        settle(54),
       );
     }
     if (owned.has('flowerbed')) {
@@ -1880,7 +2260,7 @@ export class VillageRenderer {
         (g) => {
           for (let i = 0; i < 7; i += 1) {
             const x = width * 0.34 + i * 14;
-            const y = horizon + 112;
+            const y = settle(112);
             g.rect(x, y, 2, 8).fill(0x2f5a34);
             g.circle(x + 1, y - 2, 3).fill([0xd96f7a, 0xe0b34c, 0xb48ad4][i % 3]);
           }
@@ -1888,7 +2268,7 @@ export class VillageRenderer {
         width * 0.34 - 6,
         horizon + 100,
         width * 0.34 + 102,
-        horizon + 124,
+        settle(124),
       );
     }
     if (owned.has('flag')) {
@@ -1896,14 +2276,14 @@ export class VillageRenderer {
         'flag',
         (g) => {
           const x = width * 0.87;
-          const y = horizon + 44;
+          const y = settle(44);
           g.rect(x - 2, y - 52, 4, 52).fill(0x5a5346);
           g.poly([x + 2, y - 52, x + 30, y - 45, x + 2, y - 38]).fill(0xc2564b);
         },
         width * 0.87 - 8,
         horizon - 12,
         width * 0.87 + 34,
-        horizon + 48,
+        settle(48),
       );
     }
     if (owned.has('lantern')) {
@@ -1911,7 +2291,7 @@ export class VillageRenderer {
         'lantern',
         (g) => {
           const x = width * 0.3;
-          const y = horizon + 74;
+          const y = settle(74);
           g.rect(x - 1, y - 34, 2, 34).fill(0x4a3a26);
           g.roundRect(x - 8, y - 34, 16, 12, 3).fill(0xc2564b);
           g.circle(x, y - 28, 14).fill(0xffc861, palette.lit ? 0.16 : 0.05);
@@ -1919,7 +2299,7 @@ export class VillageRenderer {
         width * 0.3 - 18,
         horizon + 34,
         width * 0.3 + 18,
-        horizon + 78,
+        settle(78),
       );
     }
   }
@@ -2315,9 +2695,9 @@ export class VillageRenderer {
     const tier = houseTier(level);
     const milestones = houseMilestones(level);
     const w = width;
-    const h = 44 + Math.min(level, 10) * 4.8 + (tier === 3 ? 7 : tier === 4 ? 14 : 0);
+    const h = 44 + Math.min(level, 10) * 4.8 + (tier === 3 ? 7 : tier === 4 ? 4 : 0);
     const left = -w / 2;
-    const roofHeight = 20 + Math.min(level, 10) * 1.5 + (tier === 4 ? 12 : 0);
+    const roofHeight = 20 + Math.min(level, 10) * 1.5 + (tier === 4 ? 4 : 0);
     const roofTop = -h - roofHeight;
     const node = new Container();
     const g = new Graphics();
@@ -2368,8 +2748,8 @@ export class VillageRenderer {
     if (tier === 4) {
       g.rect(-w * 0.15, roofTop - 12, w * 0.3, 14).fill(lang.body);
       g.rect(-w * 0.15, roofTop - 12, w * 0.3, 2).fill(lang.roof, 0.7);
-      g.poly([-w * 0.19, roofTop - 12, 0, roofTop - 34, w * 0.19, roofTop - 12]).fill(lang.roof);
-      g.rect(-0.7, roofTop - 34, 1.4, 8).fill(0xe0b34c, 0.9);
+      g.poly([-w * 0.19, roofTop - 12, 0, roofTop - 24, w * 0.19, roofTop - 12]).fill(lang.roof);
+      g.rect(-0.7, roofTop - 24, 1.4, 8).fill(0xe0b34c, 0.9);
     }
 
     // windows: more light as the house grows
@@ -2443,7 +2823,7 @@ export class VillageRenderer {
       g.rect(bx + 2, -h * 0.63 + 2.5, bw - 4, 4).fill(0xe0b34c, 0.9);
     }
     if (milestones.beacon) {
-      const by = tier === 4 ? roofTop - 34 : roofTop - 6;
+      const by = tier === 4 ? roofTop - 24 : roofTop - 6;
       if (palette.lit) {
         g.circle(0, by, 13).fill(0xffd66b, 0.14);
       }
@@ -2732,6 +3112,12 @@ export class VillageRenderer {
       }
     }
     if (this.animations) {
+      for (const mote of this.waterMotes) {
+        mote.node.x = mote.baseX + Math.sin(this.elapsed * mote.speed + mote.phase) * mote.amp;
+        mote.node.y = mote.baseY + Math.sin(this.elapsed * 0.8 + mote.phase) * 0.6;
+        mote.node.alpha = 0.3 + 0.18 * Math.sin(this.elapsed * 0.9 + mote.phase * 1.7);
+      }
+      if (this.boat) this.boat.y = this.boatBaseY + Math.sin(this.elapsed * 0.9) * 1.1;
       const liveAgents = this.liveAgents;
       const fxAllowed = effectsAllowed(this.agents.length, this.lowPower, this.animations);
       for (const agent of this.agents) {
