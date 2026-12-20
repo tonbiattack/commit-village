@@ -124,6 +124,11 @@ let eventPillKey = "";
 function updateHud(next: VillageState): void {
   state = next;
   sfx.setEnabled(next.settings.sound);
+  const appreciation = next.settings.appreciation;
+  document.body.classList.toggle("appreciation", appreciation);
+  if (!appreciation) document.body.classList.remove("hud-peek");
+  const stripHeight = Math.min(480, Math.max(160, next.settings.windowHeight));
+  document.documentElement.style.setProperty("--strip-height", `${stripHeight}px`);
   const goldText = formatGold(next.wallet.gold);
   if (gold.textContent !== goldText) gold.textContent = goldText;
   const goldTitle =
@@ -559,12 +564,20 @@ async function boot(): Promise<void> {
   try {
     const next = await api.getState();
     const setup = await api.setupStatus();
+    let startHidden = next.settings.startHidden;
     applyState(next);
     if (!setup.onboardingDone && !next.hasToken && !next.demo) {
+      startHidden = false;
       await panel.open("settings");
     }
 
     const handlers: Array<[string, (payload: unknown) => void]> = [
+      [
+        "window-visibility",
+        (payload) => {
+          renderer.setSuspended(payload === false);
+        },
+      ],
       [
         "state-changed",
         () => {
@@ -617,7 +630,12 @@ async function boot(): Promise<void> {
       showToast(`${bonus.streak}日つづけて開きました +${formatGold(bonus.gold)} G`);
     }
 
-    await api.showWindow().catch(() => undefined);
+    if (startHidden) {
+      renderer.setSuspended(true);
+      await api.hideWindow().catch(() => undefined);
+    } else {
+      await api.showWindow().catch(() => undefined);
+    }
   } catch (error) {
     showToast(api.errorMessage(error), "error");
     console.error(error);
@@ -629,7 +647,10 @@ $("#btn-stats").addEventListener("click", () => void panel.toggle("stats"));
 $("#btn-settings").addEventListener("click", () => void panel.toggle("settings"));
 newRepos.addEventListener("click", () => void panel.open("settings"));
 eventPill.addEventListener("click", () => void claimEvent());
-$("#btn-hide").addEventListener("click", () => void api.hideWindow());
+$("#btn-hide").addEventListener("click", () => {
+  renderer.setSuspended(true);
+  void api.hideWindow();
+});
 $("#panel-close").addEventListener("click", () => panel.close());
 window.setInterval(() => {
   if (!eventExpiresAt) return;
@@ -651,6 +672,13 @@ scene.addEventListener("contextmenu", (event) => {
 scene.addEventListener("pointerleave", () => {
   currentHover = null;
   hoverTip.hidden = true;
+  document.body.classList.remove("hud-peek");
+});
+scene.addEventListener("pointermove", (event) => {
+  if (!state?.settings.appreciation) return;
+  const target = event.target as HTMLElement | null;
+  const nearTop = event.clientY <= 44 || Boolean(target?.closest("#hud"));
+  document.body.classList.toggle("hud-peek", nearTop);
 });
 window.addEventListener("blur", () => {
   currentHover = null;

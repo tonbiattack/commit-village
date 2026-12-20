@@ -146,6 +146,9 @@ export interface PublicSettings {
   chatter: boolean;
   randomEvents: boolean;
   windowHeight: number;
+  windowWidth: number;
+  appreciation: boolean;
+  startHidden: boolean;
   balancePreset: string;
   timeOfDay: string;
   season: string;

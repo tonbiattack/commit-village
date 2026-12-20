@@ -709,7 +709,29 @@ export class Panel {
       void this.updateSetting("sync_interval_minutes", interval.value);
     });
     displayCard.append(field("自動同期の間隔", interval));
+
+    const sizeRow = h("div", { class: "preset-row" });
+    const sizePresets: [string, number, number][] = [
+      ["コンパクト", 700, 160],
+      ["標準", 1200, 220],
+      ["ゆったり", 1700, 300],
+    ];
+    for (const [label, width, height] of sizePresets) {
+      const active = state.settings.windowWidth === width && state.settings.windowHeight === height;
+      sizeRow.append(button(label, () => void this.applySize(width, height), active ? "preset active" : "preset"));
+    }
+    const widthInput = h("input", { type: "range", min: "560", max: "2400", step: "20" });
+    widthInput.value = String(state.settings.windowWidth);
+    widthInput.addEventListener("change", () => void this.updateSetting("window_width", widthInput.value));
+    const heightInput = h("input", { type: "range", min: "160", max: "420", step: "10" });
+    heightInput.value = String(state.settings.windowHeight);
+    heightInput.addEventListener("change", () => void this.updateSetting("window_height", heightInput.value));
     displayCard.append(
+      field("ウィンドウの大きさ", sizeRow, "画面の好きな大きさに変えられます。位置はドラッグで移動します。"),
+      field(`幅 ${state.settings.windowWidth}px`, widthInput),
+      field(`高さ ${state.settings.windowHeight}px`, heightInput),
+      checkbox("鑑賞モード（HUDと名前を隠す）", state.settings.appreciation, (checked) => void this.updateSetting("appreciation", checked)),
+      checkbox("トレイにしまって起動", state.settings.startHidden, (checked) => void this.updateSetting("start_hidden", checked)),
       checkbox("常に手前に表示", state.settings.alwaysOnTop, (checked) => void this.updateSetting("always_on_top", checked)),
       checkbox("マウス操作を透過", state.settings.clickThrough, (checked) => void this.updateSetting("click_through", checked)),
       checkbox("アニメーション", state.settings.animations, (checked) => void this.updateSetting("animations", checked)),
@@ -2852,6 +2874,17 @@ export class Panel {
   }
 
   // ------------------------------------------------------------------ utils
+
+  private async applySize(width: number, height: number): Promise<void> {
+    await this.run(async () => {
+      const next = await api.updateSettings({
+        window_width: width,
+        window_height: height,
+      } as unknown as Partial<PublicSettings>);
+      this.hooks.toast("ウィンドウの大きさを変更しました");
+      this.commit(next);
+    });
+  }
 
   private async updateSetting(key: string, value: string | boolean): Promise<void> {
     await this.run(async () => {

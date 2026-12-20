@@ -66,6 +66,7 @@ function buildSet(stage: Stage): Building[] {
   });
 }
 
+const params = new URLSearchParams(location.search);
 const settings: PublicSettings = {
   syncIntervalMinutes: 30,
   includeBranches: false,
@@ -82,6 +83,9 @@ const settings: PublicSettings = {
   chatter: false,
   randomEvents: false,
   windowHeight: 220,
+  windowWidth: 1200,
+  appreciation: params.get('appreciation') !== '0',
+  startHidden: false,
   balancePreset: 'standard',
   timeOfDay: 'day',
   season: 'spring',
@@ -95,7 +99,6 @@ const settings: PublicSettings = {
   backupLastDate: '',
 };
 
-const params = new URLSearchParams(location.search);
 const stageParam = params.get('stage');
 const stage: Stage =
   stageParam === 'early' || stageParam === 'city' ? stageParam : 'town';

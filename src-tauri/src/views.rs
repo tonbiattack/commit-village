@@ -225,6 +225,11 @@ pub struct PublicSettings {
     /// appear in the village.
     pub random_events: bool,
     pub window_height: i64,
+    pub window_width: i64,
+    /// When true the HUD and name plates stay hidden until the top edge is hovered.
+    pub appreciation: bool,
+    /// When true the window starts in the tray instead of appearing on launch.
+    pub start_hidden: bool,
     pub balance_preset: String,
     pub time_of_day: String,
     pub season: String,
@@ -653,6 +658,9 @@ pub fn public_settings(settings: &Settings) -> PublicSettings {
         chatter: settings.bool("chatter"),
         random_events: settings.bool("events_enabled"),
         window_height: settings.i64("window_height"),
+        window_width: settings.i64("window_width"),
+        appreciation: settings.bool("appreciation"),
+        start_hidden: settings.bool("start_hidden"),
         balance_preset: if settings.raw("balance_preset").is_empty() {
             "standard".to_string()
         } else {

@@ -495,8 +495,11 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("reward_issue_closed", "30"),
     ("reward_release", "200"),
     ("window_height", "220"),
+    ("window_width", "1200"),
     ("window_x", ""),
     ("window_y", ""),
+    ("appreciation", "true"),
+    ("start_hidden", "false"),
     ("last_sync_at", ""),
     ("active_account", ""),
 ];
