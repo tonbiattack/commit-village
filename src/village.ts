@@ -7,6 +7,7 @@ import { resolveScenery, sceneSignature } from './sceneSignature';
 import { seasonOf, seasonalTint, type Season, type SeasonalTint } from './season';
 import { BASE_PLOTS, openPlotCount, PLOT_GAP, PLOT_WIDTH, plotSpan, totalPlotCount } from './frontier';
 import { unlockedLandmarks } from './landmarks';
+import { landscapeForState, landscapePlan, type LandscapePlan } from './landscape';
 import { agentLifeState, agentStatusColor } from './agents';
 import { villagerLook, type VillagerLook } from './appearance';
 import { houseMilestones, houseTier, houseWindowCount, type HouseTier } from './house';
@@ -337,6 +338,11 @@ export class VillageRenderer {
   private talkUntil = new Map<number, number>();
   private lastLevels = new Map<number, number>();
   private sceneSignature = '';
+  private landscape: LandscapePlan = landscapePlan({
+    commitsSeen: 0,
+    buildingCount: 0,
+    shopCount: 0,
+  });
   /** Live agent rows keyed by id, refreshed only when a new state arrives. */
   private liveAgents = new Map<number, Agent>();
   private scrollX = 0;
@@ -879,8 +885,12 @@ export class VillageRenderer {
     });
   }
 
-  /** Plays one short animation for a freshly synced activity event. */
-  playActivity(event: ActivityEvent): void {
+  /**
+   * Plays one short animation for a freshly synced batch of activity.
+   * `count` is how many events the animation stands for; large batches add a
+   * "×N" badge and a slightly bigger celebration instead of more effects.
+   */
+  playActivity(event: ActivityEvent, count = 1): void {
     if (!this.app || !this.animations) return;
     const house = this.houses.find((entry) => entry.building.repositoryId === event.repositoryId);
     if (!house) return;
@@ -888,20 +898,67 @@ export class VillageRenderer {
     switch (event.kind) {
       case 'commit':
         this.showWorker(house);
+        if (count >= 5) this.celebrate(event.repositoryId, false);
         break;
       case 'pr_merge':
         this.showRibbon(house);
         this.celebrate(event.repositoryId, true);
+        if (count >= 3) this.spawnBurst(house, [0xfff3c4, 0xffd66b, 0xff8fb1], 12);
         break;
       case 'issue_closed':
         this.showCheck(house);
         break;
       case 'release':
         this.showRelease(house);
+        if (count >= 2) this.spawnBurst(house, [0xffffff, 0xffd66b, 0x9fd8ff], 12);
         break;
       default:
         break;
     }
+    if (count > 1) this.showBatchBadge(house, event.kind, count);
+  }
+
+  /** Floating "×N" pill that explains a summarised burst of activity. */
+  private showBatchBadge(house: HouseEntry, kind: ActivityEvent['kind'], count: number): void {
+    const colors: Record<string, number> = {
+      commit: 0x9fd8ff,
+      pr_merge: 0xf5c451,
+      issue_closed: 0x9ff0bf,
+      release: 0xffb6c9,
+    };
+    const labels: Record<string, string> = {
+      commit: 'コミット',
+      pr_merge: 'マージ',
+      issue_closed: 'クローズ',
+      release: 'リリース',
+    };
+    const badge = new Container();
+    const label = labels[kind] ?? kind;
+    const text = new Text({
+      text: `${label} ×${count}`,
+      style: {
+        fontFamily: 'Segoe UI, Yu Gothic UI, sans-serif',
+        fontSize: 11,
+        fontWeight: '600',
+        fill: 0x16253d,
+      },
+    });
+    const w = text.width + 12;
+    const h = 18;
+    const bg = new Graphics()
+      .roundRect(-w / 2, -h / 2, w, h, 9)
+      .fill(colors[kind] ?? 0xd9e8ff, 0.94)
+      .stroke({ color: 0xffffff, width: 1, alpha: 0.7 });
+    text.anchor.set(0.5);
+    badge.addChild(bg, text);
+    badge.x = house.x;
+    const baseY = house.node.y - house.width * 0.55 - 30;
+    badge.y = baseY;
+    badge.alpha = 0;
+    this.addActor(badge, 2.2, (age) => {
+      badge.alpha = age < 0.2 ? age / 0.2 : age > 1.7 ? Math.max(0, 1 - (age - 1.7) / 0.5) : 1;
+      badge.y = baseY - Math.min(16, age * 8);
+    });
   }
 
   private addActor(node: Container, duration: number, update: Actor['update']): void {
@@ -1590,6 +1647,7 @@ export class VillageRenderer {
     this.eventSprite = null;
     this.eventSignature = '';
     this.tint = seasonalTint(this.season);
+    this.landscape = landscapeForState(this.state);
     this.contentWidth = this.computeContentWidth(width);
     this.drawSky(width, height);
     this.drawGround(width, height);
@@ -1856,51 +1914,74 @@ export class VillageRenderer {
     };
 
     // Far row, then the clock tower, then the closer row so the tower reads as a landmark.
+    // Early villages have gaps and shorter roofs; a city fills the ridge and adds spires.
+    const plan = this.landscape;
     const farBase = Math.round(horizon - 32 * unit);
     let x = -6;
     let index = 0;
     while (x < width + 6) {
       const w = Math.round(18 + backdropHash(index * 1.1 + 3) * 12);
-      const h = Math.round((14 + backdropHash(index * 2.9 + 7) * 10) * unit);
-      const roofH = Math.round((5 + backdropHash(index * 3.3 + 1) * 4) * unit);
-      drawTownHouse(x, farBase, w, h, roofH, index + 1, 1, 2, 2);
+      const h = Math.round((14 + backdropHash(index * 2.9 + 7) * 10) * unit * plan.skylineScale);
+      const roofH = Math.round((5 + backdropHash(index * 3.3 + 1) * 4) * unit * plan.skylineScale);
+      if (backdropHash(index * 5.7 + 13) <= plan.skylineDensity) {
+        drawTownHouse(x, farBase, w, h, roofH, index + 1, 1, 2, 2);
+      }
       x += w + Math.round(1 + backdropHash(index * 4.7 + 2) * 3);
       index += 1;
     }
-    const midBase = Math.round(horizon - 13 * unit);
-    x = -8;
-    index = 0;
-    while (x < width + 8) {
-      const w = Math.round(24 + backdropHash(index * 1.27 + 31) * 14);
-      const h = Math.round((19 + backdropHash(index * 2.3 + 51) * 13) * unit);
-      const roofH = Math.round((7 + backdropHash(index * 3.9 + 71) * 4) * unit);
-      drawTownHouse(x, midBase, w, h, roofH, index + 101, 2, 2 + (index % 2), 2);
-      x += w + Math.round(2 + backdropHash(index * 4.1 + 91) * 4);
-      index += 1;
+    if (plan.midRowScale > 0) {
+      const midBase = Math.round(horizon - 13 * unit);
+      x = -8;
+      index = 0;
+      while (x < width + 8) {
+        const w = Math.round(24 + backdropHash(index * 1.27 + 31) * 14);
+        const h = Math.round((19 + backdropHash(index * 2.3 + 51) * 13) * unit * plan.midRowScale);
+        const roofH = Math.round((7 + backdropHash(index * 3.9 + 71) * 4) * unit * plan.midRowScale);
+        if (backdropHash(index * 6.1 + 23) <= Math.min(1, plan.skylineDensity + 0.12)) {
+          drawTownHouse(x, midBase, w, h, roofH, index + 101, 2, 2 + (index % 2), 2);
+        }
+        x += w + Math.round(2 + backdropHash(index * 4.1 + 91) * 4);
+        index += 1;
+      }
     }
 
     const towerX = Math.round(width * 0.56);
-    const towerW = Math.round(16 * Math.max(0.9, unit));
-    const towerH = Math.round(46 * unit);
-    const towerBase = Math.round(horizon - 3 * unit);
-    const towerTop = towerBase - towerH;
-    g.rect(towerX - Math.round(towerW / 2), towerTop, towerW, towerH + 2).fill(palette.towerWall);
-    g.rect(towerX - Math.round(towerW / 2), towerTop, 2, towerH + 2).fill(0x000000, 0.14);
-    g.rect(towerX - Math.round(towerW / 2) - 1, towerTop - 2, towerW + 2, 3).fill(palette.towerRoof);
-    g.poly([
-      towerX - Math.round(towerW / 2) - 2, towerTop - 1,
-      towerX, towerTop - Math.round(18 * unit),
-      towerX + Math.round(towerW / 2) + 2, towerTop - 1,
-    ]).fill(palette.towerRoof);
-    const clockY = towerTop + Math.round(12 * unit);
-    if (palette.lit) g.circle(towerX, clockY, 15).fill(palette.window, 0.07);
-    g.circle(towerX, clockY, 5).fill(palette.lit ? 0xffe3a0 : 0xf2ead6);
-    g.circle(towerX, clockY, 5).stroke({ color: palette.towerRoof, width: 1 });
-    g.moveTo(towerX, clockY).lineTo(towerX, clockY - 3).stroke({ color: 0x35302a, width: 1 });
-    g.moveTo(towerX, clockY).lineTo(towerX + 2, clockY + 1).stroke({ color: 0x35302a, width: 1 });
-    const bellY = towerTop + Math.round(towerH * 0.62);
-    g.rect(towerX - 4, bellY, 3, Math.round(7 * unit)).fill(palette.lit ? palette.window : palette.windowDim, 0.88);
-    g.rect(towerX + 1, bellY, 3, Math.round(7 * unit)).fill(palette.lit ? palette.window : palette.windowDim, 0.88);
+    if (plan.clockTower) {
+      const towerW = Math.round(16 * Math.max(0.9, unit));
+      const towerH = Math.round(46 * unit);
+      const towerBase = Math.round(horizon - 3 * unit);
+      const towerTop = towerBase - towerH;
+      g.rect(towerX - Math.round(towerW / 2), towerTop, towerW, towerH + 2).fill(palette.towerWall);
+      g.rect(towerX - Math.round(towerW / 2), towerTop, 2, towerH + 2).fill(0x000000, 0.14);
+      g.rect(towerX - Math.round(towerW / 2) - 1, towerTop - 2, towerW + 2, 3).fill(palette.towerRoof);
+      g.poly([
+        towerX - Math.round(towerW / 2) - 2, towerTop - 1,
+        towerX, towerTop - Math.round(18 * unit),
+        towerX + Math.round(towerW / 2) + 2, towerTop - 1,
+      ]).fill(palette.towerRoof);
+      const clockY = towerTop + Math.round(12 * unit);
+      if (palette.lit) g.circle(towerX, clockY, 15).fill(palette.window, 0.07);
+      g.circle(towerX, clockY, 5).fill(palette.lit ? 0xffe3a0 : 0xf2ead6);
+      g.circle(towerX, clockY, 5).stroke({ color: palette.towerRoof, width: 1 });
+      g.moveTo(towerX, clockY).lineTo(towerX, clockY - 3).stroke({ color: 0x35302a, width: 1 });
+      g.moveTo(towerX, clockY).lineTo(towerX + 2, clockY + 1).stroke({ color: 0x35302a, width: 1 });
+      const bellY = towerTop + Math.round(towerH * 0.62);
+      g.rect(towerX - 4, bellY, 3, Math.round(7 * unit)).fill(palette.lit ? palette.window : palette.windowDim, 0.88);
+      g.rect(towerX + 1, bellY, 3, Math.round(7 * unit)).fill(palette.lit ? palette.window : palette.windowDim, 0.88);
+    }
+    if (plan.citySpire) {
+      const spireX = Math.round(width * 0.31);
+      const spireTop = Math.round(horizon - 76 * unit);
+      g.rect(spireX, spireTop, Math.round(12 * unit), Math.round(56 * unit)).fill(palette.towerWall);
+      g.rect(spireX - 2, spireTop - 3, Math.round(16 * unit), 4).fill(palette.towerRoof);
+      g.poly([spireX - 3, spireTop - 2, spireX + Math.round(6 * unit), spireTop - Math.round(26 * unit), spireX + Math.round(15 * unit), spireTop - 2]).fill(palette.towerRoof);
+      for (let row = 0; row < 3; row += 1) {
+        for (let col = 0; col < 2; col += 1) {
+          g.rect(spireX + Math.round(3 * unit) + col * Math.round(5 * unit), spireTop + Math.round(10 * unit) + row * Math.round(12 * unit), 2, 4)
+            .fill(palette.lit ? palette.window : palette.windowDim, palette.lit ? 0.9 : 0.65);
+        }
+      }
+    }
 
     // Quiet waterfront ground: stone quay, low embankment, canal.
     g.rect(0, horizon, width, waterline - horizon).fill(palette.quay);
@@ -1972,7 +2053,7 @@ export class VillageRenderer {
       const wx = lightX - Math.round(ww / 2) + Math.round(Math.sin(k * 2.1 + this.elapsed * 0.6) * 2);
       g.rect(wx, wy, ww, 1).fill(palette.waterLight, 0.16 + k * 0.03);
     }
-    if (palette.lit) {
+    if (palette.lit && plan.clockTower) {
       const towerRefK = Math.min(3, Math.max(0, height - waterline - 5));
       for (let k = 0; k < towerRefK + 2; k += 1) {
         const wy = waterline + 5 + Math.round((waterRoom / 4) * k);
@@ -2018,9 +2099,89 @@ export class VillageRenderer {
     });
   }
 
-  private drawGround(_width: number, _height: number): void {
-    // The quay and canal are painted as part of the fixed backdrop now.
+  private drawGround(_width: number, height: number): void {
+    // The quay and canal are painted as part of the fixed backdrop now; this
+    // layer carries the streets and lamps that grow with the settlement.
     this.clearLayer(this.groundLayer);
+    const palette = PALETTES[this.phase];
+    const plan = this.landscape;
+    const horizon = this.horizonY(height);
+    const baseY = horizon + 30;
+    const span = Math.max(this.contentWidth, this.sceneWidth);
+    const top = baseY + 4;
+    const g = new Graphics();
+    if (plan.roadKind === 'path') {
+      g.rect(0, top + 3, span, plan.roadWidth).fill(palette.quayLine, 0.22);
+      for (let x = 10; x < span; x += 54) {
+        g.ellipse(x, top + 5, 5, 1.8).fill(palette.quayLine, 0.3);
+      }
+    } else if (plan.roadKind === 'cobble') {
+      g.rect(0, top + 1, span, plan.roadWidth).fill(palette.quayLine, 0.36);
+      g.rect(0, top + 1, span, 1).fill(palette.quayLine, 0.5);
+      g.rect(0, top + plan.roadWidth, span, 1).fill(0x000000, 0.24);
+      for (let x = 0; x < span; x += 26) {
+        g.rect(x, top + 3, 1, plan.roadWidth - 4).fill(palette.quayLine, 0.22);
+      }
+    } else {
+      g.rect(0, top, span, plan.roadWidth).fill(palette.quayLine, 0.44);
+      g.rect(0, top, span, 2).fill(palette.quayLine, 0.55);
+      g.rect(0, top + plan.roadWidth - 2, span, 2).fill(0x000000, 0.26);
+      for (let x = 14; x < span; x += 56) {
+        g.rect(x, top + plan.roadWidth / 2 - 0.5, 24, 1).fill(palette.quayLine, 0.55);
+      }
+    }
+    if (plan.lampSpacing > 0) {
+      for (let x = 60; x < span; x += plan.lampSpacing) {
+        const foot = top + 2;
+        g.rect(x - 1, foot - 22, 2, 22).fill(0x3f3327, 0.85);
+        if (palette.lit) g.circle(x, foot - 23, 10).fill(palette.window, 0.09);
+        g.circle(x, foot - 23, 2.6).fill(palette.lit ? palette.window : palette.windowDim, 0.95);
+        g.rect(x - 3, foot - 1, 6, 2).fill(0x3f3327, 0.85);
+      }
+    }
+    this.groundLayer.addChild(g);
+  }
+
+  /** Public square after the plots: a fountain in a town, a monument in a city. */
+  private drawPlaza(cx: number, baseY: number, width: number, plan: LandscapePlan): void {
+    if (plan.plazaWidth <= 0) return;
+    const palette = PALETTES[this.phase];
+    const g = new Graphics();
+    const y = baseY + 4;
+    const h = Math.min(24, plan.roadWidth + 2);
+    const left = cx - width / 2;
+    g.roundRect(left, y, width, h, 4).fill(palette.quayLine, 0.32);
+    g.roundRect(left, y, width, h, 4).stroke({ color: palette.quayLine, width: 1, alpha: 0.45 });
+    for (let x = left + 8; x < left + width - 4; x += 14) {
+      g.rect(x, y + 3, 1, h - 6).fill(palette.quayLine, 0.24);
+    }
+    if (plan.plazaKind === 'fountain') {
+      g.ellipse(cx, y + h / 2 + 1, 14, 5.5).fill(palette.quayDark, 0.45);
+      g.ellipse(cx, y + h / 2, 11, 4).fill(palette.waterLight, 0.65);
+      g.rect(cx - 1.5, y + 4, 3, 7).fill(palette.quayLine, 0.8);
+      g.circle(cx, y + 4, 2.4).fill(palette.lit ? palette.window : palette.windowDim, 0.9);
+    } else {
+      const top = y - 18;
+      g.rect(cx - 9, y + h - 8, 18, 6).fill(palette.quayLine, 0.9);
+      g.rect(cx - 5, top + 6, 10, 16).fill(palette.quayDark, 0.95);
+      g.circle(cx, top, 3.6).fill(palette.lit ? palette.window : palette.windowDim, 0.95);
+      g.rect(cx - 7, top - 2, 14, 2).fill(palette.quayLine, 0.8);
+      if (plan.festivalLanterns) {
+        for (const dx of [-22, 22]) {
+          const lx = cx + dx;
+          g.ellipse(lx, y - 4, 2.8, 3.6).fill(0xd95a4a, 0.95);
+          g.circle(lx, y - 4, 7).fill(0xffc861, palette.lit ? 0.14 : 0.04);
+        }
+      }
+    }
+    if (plan.marketStalls > 0) {
+      for (let i = 0; i < plan.marketStalls; i += 1) {
+        const sx = left + 10 + i * 22;
+        g.rect(sx - 4, y - 6, 10, 5).fill(i === 0 ? 0xd9d2c2 : 0xb64f45, 0.85);
+        g.rect(sx - 5, y - 8, 12, 3).fill(i === 0 ? 0xb64f45 : 0xd9d2c2, 0.9);
+      }
+    }
+    this.groundLayer.addChild(g);
   }
 
   /** Warm window and door lights mirrored in the canal below each house. */
@@ -2383,7 +2544,8 @@ export class VillageRenderer {
       ? widths.reduce((sum, w) => sum + w + 26, 0) - 26
       : 0;
     const span = plotSpan(totalPlotCount(buildings, this.state?.land?.plots ?? 0));
-    const block = total + (buildings.length ? 26 : 0) + span;
+    const plaza = this.landscape.plazaWidth > 0 ? this.landscape.plazaWidth + 18 : 0;
+    const block = total + (buildings.length ? 26 : 0) + span + plaza;
     const base = Math.max(block, width - 48);
     let content = base;
     buildings.forEach((building, index) => {
@@ -2448,7 +2610,9 @@ export class VillageRenderer {
     const purchased = this.state.land?.plots ?? 0;
     const plots = BASE_PLOTS + open + purchased;
     const span = plotSpan(plots);
-    const block = total + (buildings.length ? gap : 0) + span;
+    const plan = this.landscape;
+    const plazaExtra = plan.plazaWidth > 0 ? plan.plazaWidth + 18 : 0;
+    const block = total + (buildings.length ? gap : 0) + span + plazaExtra;
     this.plotXs = [];
     const startX = block < width - 48 ? (width - block) / 2 : 24;
     let x = startX;
@@ -2495,6 +2659,10 @@ export class VillageRenderer {
       const plotLabel =
         index < open ? '新しい区画' : index < open + purchased ? '土地' : '？';
       this.drawPlot(plotX, baseY, index < open + purchased, index, plotLabel);
+    }
+    if (plan.plazaWidth > 0) {
+      const plazaLeft = plotStart + span + 18;
+      this.drawPlaza(plazaLeft + plan.plazaWidth / 2, baseY, plan.plazaWidth, plan);
     }
     this.scrollX = Math.max(0, Math.min(this.scrollX, this.maxScroll));
     this.stageRoot.x = -this.scrollX;

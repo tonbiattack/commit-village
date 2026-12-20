@@ -214,4 +214,26 @@ void renderer.init().then(() => {
   const weather = params.get('weather');
   if (weather) settings.weather = weather;
   renderer.update(state);
+  const activity = params.get('activity');
+  if (activity) {
+    const kind = (
+      ['commit', 'pr_merge', 'issue_closed', 'release'].includes(activity) ? activity : 'commit'
+    ) as 'commit' | 'pr_merge' | 'issue_closed' | 'release';
+    const count = Math.max(1, Number(params.get('count')) || 1);
+    window.setTimeout(() => {
+      renderer.playActivity(
+        {
+          key: `preview-${kind}`,
+          kind,
+          repositoryId: 1,
+          repository: 'teni2/commit-village',
+          number: null,
+          title: null,
+          occurredAt: Math.floor(Date.now() / 1000),
+          gold: 10,
+        },
+        count,
+      );
+    }, 300);
+  }
 });
