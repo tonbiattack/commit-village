@@ -65,10 +65,11 @@ if ($cwd -and (Test-Path $cwd)) {
 
 $at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $record = [pscustomobject]@{
-    id     = "$Agent::$session::$status::$at::$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
-    agent  = $Agent
-    status = $status
-    at     = $at
+    id       = "$Agent::$session::$status::$at::$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    agent    = $Agent
+    status   = $status
+    at       = $at
+    instance = $session
 }
 if ($repository) { $record | Add-Member -NotePropertyName "repository" -NotePropertyValue $repository }
 

@@ -1,6 +1,45 @@
-import type { AgentJob, AgentStatus, CareerEntry } from "./types";
+import type { Agent, AgentJob, AgentStatus, CareerEntry } from "./types";
 
 export const AGENT_STATUSES: AgentStatus[] = ["working", "idle", "resting"];
+
+/** How long a silent agent keeps a live-looking presence before it looks away. */
+export const AGENT_STALE_SECS = 900;
+/** A fresh signal is recent enough to mean the adapter is actually running. */
+export const AGENT_LIVE_SECS = 120;
+
+export type AgentLifeState = "working" | "resting" | "idle" | "unknown" | "disconnected";
+
+/**
+ * Derives the visible life state from what the adapter reported and how long
+ * ago it reported it. Missing/stale signals are never shown as live work.
+ */
+export function agentLifeState(
+  agent: Pick<Agent, "status" | "lastEventAt" | "lastSeenAt">,
+  nowSec: number,
+): AgentLifeState {
+  const seen = Math.max(agent.lastEventAt ?? 0, agent.lastSeenAt ?? 0);
+  if (seen <= 0) return "unknown";
+  if (nowSec - seen > AGENT_STALE_SECS) return "disconnected";
+  if (agent.status === "working") return "working";
+  if (agent.status === "resting") return "resting";
+  if (agent.status === "idle") return "idle";
+  return "unknown";
+}
+
+export function agentLifeLabel(state: AgentLifeState): string {
+  switch (state) {
+    case "working":
+      return "作業中";
+    case "resting":
+      return "休憩中";
+    case "idle":
+      return "待機";
+    case "disconnected":
+      return "応答なし";
+    default:
+      return "未接続";
+  }
+}
 
 export function agentStatusLabel(status: AgentStatus | string): string {
   switch (status) {
