@@ -7,9 +7,20 @@ export const ACTIVITY_MAX_PER_SYNC = 3;
 /** Remembered keys are pruned to this size to keep the set bounded. */
 const SEEN_LIMIT = 200;
 
+export interface ActivityBatch {
+  repositoryId: number;
+  kind: ActivityEvent["kind"];
+  /** How many fresh events this one animation stands for (1 or more). */
+  count: number;
+  /** Newest event in the batch, used for timing and house lookup. */
+  latest: ActivityEvent;
+}
+
 export interface PickedActivity {
-  /** Events to animate, newest first. */
+  /** One representative event per batch, newest batch first. */
   fresh: ActivityEvent[];
+  /** Batched animations, newest first and capped by distinct groups. */
+  batches: ActivityBatch[];
   /** Keys seen so far, to pass in on the next call. */
   seen: Set<string>;
 }
@@ -19,8 +30,10 @@ export interface PickedActivity {
  *
  * The first call never animates: it only records the baseline, so a fresh
  * launch (or the first big sync of an account) does not replay days of
- * history. Later calls animate only events that are new *and* recent, capped
- * so a burst of commits produces a few animations instead of dozens.
+ * history. Later calls group new, recent events by repository and kind, so a
+ * burst of twenty commits plays one "commit x20" animation instead of twenty.
+ * The cap applies to the number of distinct animations, never to the counted
+ * events, so a busy sync is summarised rather than silently dropped.
  */
 export function pickNewActivity(
   events: ActivityEvent[],
@@ -33,16 +46,35 @@ export function pickNewActivity(
   for (const event of events) nextSeen.add(event.key);
 
   if (seen === null) {
-    return { fresh: [], seen: prune(nextSeen, events) };
+    return { fresh: [], batches: [], seen: prune(nextSeen, events) };
   }
 
-  const fresh = events
+  const recent = events
     .filter((event) => !seen.has(event.key))
     .filter((event) => now - event.occurredAt <= maxAgeSeconds)
-    .sort((a, b) => b.occurredAt - a.occurredAt)
-    .slice(0, Math.max(0, cap));
+    .sort((a, b) => b.occurredAt - a.occurredAt);
 
-  return { fresh, seen: prune(nextSeen, events) };
+  const groups = new Map<string, ActivityBatch>();
+  for (const event of recent) {
+    const key = `${event.repositoryId}:${event.kind}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      groups.set(key, {
+        repositoryId: event.repositoryId,
+        kind: event.kind,
+        count: 1,
+        latest: event,
+      });
+    }
+  }
+  const batches = [...groups.values()].slice(0, Math.max(0, cap));
+  return {
+    fresh: batches.map((batch) => batch.latest),
+    batches,
+    seen: prune(nextSeen, events),
+  };
 }
 
 function prune(seen: Set<string>, events: ActivityEvent[]): Set<string> {

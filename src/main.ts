@@ -112,8 +112,8 @@ function playActivityEvents(next: VillageState): void {
   const picked = pickNewActivity(next.recentEvents ?? [], seenActivity, next.generatedAt);
   seenActivity = picked.seen;
   if (!rendererReady) return;
-  for (const event of picked.fresh) renderer.playActivity(event);
-  if (picked.fresh.some((event) => event.kind === "release" || event.kind === "pr_merge")) {
+  for (const batch of picked.batches) renderer.playActivity(batch.latest, batch.count);
+  if (picked.batches.some((batch) => batch.kind === "release" || batch.kind === "pr_merge")) {
     sfx.play("unlock");
   }
 }

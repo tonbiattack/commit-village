@@ -38,12 +38,44 @@ describe("pickNewActivity", () => {
     expect(picked.fresh.map((item) => item.key)).toEqual(["newer", "fresh"]);
   });
 
-  it("caps a burst so the village does not flood", () => {
+  it("groups a burst into one counted animation", () => {
     const now = 1_000_000;
     const events = Array.from({ length: 12 }, (_, index) => event(`e${index}`, now - index));
     const picked = pickNewActivity(events, new Set(), now);
-    expect(picked.fresh).toHaveLength(ACTIVITY_MAX_PER_SYNC);
-    expect(picked.fresh.map((item) => item.key)).toEqual(["e0", "e1", "e2"]);
+    expect(picked.batches).toHaveLength(1);
+    expect(picked.batches[0].count).toBe(12);
+    expect(picked.batches[0].latest.key).toBe("e0");
+    expect(picked.fresh).toHaveLength(1);
+  });
+
+  it("caps distinct groups, not the events inside them", () => {
+    const now = 1_000_000;
+    const events = Array.from({ length: 12 }, (_, index) => ({
+      ...event(`e${index}`, now - index),
+      repositoryId: (index % 4) + 1,
+    }));
+    const picked = pickNewActivity(events, new Set(), now);
+    expect(picked.batches).toHaveLength(ACTIVITY_MAX_PER_SYNC);
+    expect(picked.batches.map((batch) => batch.repositoryId)).toEqual([1, 2, 3]);
+    // Four groups of three are present; the first three groups are kept whole,
+    // so the cap limits animations, not the counted events.
+    expect(picked.batches.reduce((sum, batch) => sum + batch.count, 0)).toBe(9);
+  });
+
+  it("keeps commits, merges and releases in separate batches on one house", () => {
+    const now = 1_000_000;
+    const events = [
+      event("commit-a", now, "commit"),
+      event("commit-b", now - 1, "commit"),
+      event("merge-a", now - 2, "pr_merge"),
+      event("release-a", now - 3, "release"),
+    ];
+    const picked = pickNewActivity(events, new Set(), now);
+    expect(picked.batches.map((batch) => [batch.kind, batch.count])).toEqual([
+      ["commit", 2],
+      ["pr_merge", 1],
+      ["release", 1],
+    ]);
   });
 
   it("does not repeat an event that was already animated", () => {
